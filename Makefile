@@ -8,6 +8,12 @@
 UV  ?= uv
 RUN ?= $(UV) run --locked
 
+# User the provider gives you on a fresh box (root on most VPS; some clouds give a
+# sudo user like `ubuntu`/`ec2-user`). For a non-root initial user, also pass
+# BECOME='--ask-become-pass'  e.g.  make bootstrap BOOTSTRAP_USER=ubuntu BECOME='--ask-become-pass'
+BOOTSTRAP_USER ?= root
+BECOME ?=
+
 PLAYBOOKS := playbook.yml create-user.yml healthcheck.yml rollback.yml
 SCRIPTS   := .githooks/commit-msg
 WORKFLOWS := .github/
@@ -91,7 +97,7 @@ check: lint
 # ---------------------------------------------------------------------------
 
 bootstrap:
-	$(RUN) ansible-playbook playbook.yml --ask-pass -e ansible_port=22
+	$(RUN) ansible-playbook playbook.yml --ask-pass $(BECOME) -e ansible_user=$(BOOTSTRAP_USER) -e ansible_port=22
 
 run:
 	$(RUN) ansible-playbook playbook.yml
