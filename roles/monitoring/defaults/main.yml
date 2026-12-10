@@ -1,0 +1,16 @@
+---
+# Collectors to enable or disable on top of node_exporter's defaults
+# (--collector.<name> / --no-collector.<name>). The processes collector is not
+# enabled by default: dev-sec mounts /proc with hidepid=2, so as the unprivileged
+# node_exporter user it would only see its own process.
+monitoring_node_exporter_collectors_enabled:
+  - systemd
+monitoring_node_exporter_collectors_disabled: []
+
+# Extra command-line flags, e.g. ["--web.disable-exporter-metrics"].
+monitoring_node_exporter_extra_args: []
+
+# Checksum of the release archive, e.g. "sha256:...". Empty uses the digest
+# pinned in vars/main.yml for known versions, otherwise the release's own
+# sha256sums.txt.
+monitoring_node_exporter_checksum: ""

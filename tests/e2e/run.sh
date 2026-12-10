@@ -132,6 +132,10 @@ for _ in 1 2 3; do
 done
 [ "$ok" = 1 ] || die "docker run hello-world failed (see $DIAG/docker.log)"
 
+log "node_exporter serves metrics on localhost"
+admin_ssh 'curl -fsS http://127.0.0.1:9100/metrics | grep -q "^node_exporter_build_info"' \
+  || die "node_exporter is not serving metrics on 127.0.0.1:9100"
+
 log "reboot survival"
 admin_ssh 'sudo systemctl reboot' || true
 sleep 15

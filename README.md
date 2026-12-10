@@ -158,10 +158,10 @@ It operates on a key-only access model — user accounts are password-locked, su
 
 ### Monitoring (`roles/monitoring`)
 
-- Installs Prometheus node_exporter v1.11.1 (configurable)
+- Installs Prometheus node_exporter v1.11.1 (configurable; changing the version upgrades it), checksum-verified
 - Runs as a dedicated `node_exporter` system user
 - Listens on `127.0.0.1:9100` (localhost only, not exposed to the internet)
-- Enables systemd and process collectors
+- Enables the systemd collector (configurable)
 - Hardened systemd service: `NoNewPrivileges`, `ProtectHome`, `ProtectSystem=strict`
 
 ## Prerequisites
@@ -483,7 +483,7 @@ All variables are in `group_vars/all.yml` (start from `group_vars/example.all.ym
 | `ssh_allow_groups` | `["sudo", "root"]` | Groups allowed to SSH in. Must include `sudo` (the admin user's group); empty list disables the restriction. |
 | `security_permit_root_login` | `"no"` | sshd `PermitRootLogin`. Keep `no`; `prohibit-password` re-enables root key logins. |
 | `ssh_access_guard_timeout` | `600` | Seconds the on-host lockout guard waits for the run to prove access before restoring the previous `sshd_config` |
-| `ufw_allow_ports` | `[]` | Additional UFW allow rules. List of `{port, proto}` dicts; `proto` defaults to `tcp`. |
+| `ufw_allow_ports` | `[]` | Additional UFW allow rules. List of `{port, proto, from}` dicts; `proto` defaults to `tcp`, `from` (source IP/CIDR) to any. |
 | `ufw_ssh_allow_from` | `[]` | Trusted source IPs/CIDRs allowed to reach SSH without rate limiting (e.g. control machine, office). Bypasses the `ufw limit` rule and is never banned by fail2ban. |
 | `fail2ban_bantime` | `3600` | Ban duration in seconds (1 hour) |
 | `fail2ban_findtime` | `600` | Time window for counting failures (10 min) |
@@ -499,6 +499,9 @@ All variables are in `group_vars/all.yml` (start from `group_vars/example.all.ym
 | `tools_git_system_config` | `{}` | System-wide git settings, e.g. `{init.defaultBranch: main}` |
 | `node_exporter_version` | `1.11.1` | Prometheus node_exporter version |
 | `node_exporter_listen_address` | `127.0.0.1:9100` | node_exporter listen address |
+| `monitoring_node_exporter_collectors_enabled` | `["systemd"]` | Extra collectors to enable |
+| `monitoring_node_exporter_collectors_disabled` | `[]` | Default collectors to disable |
+| `monitoring_node_exporter_extra_args` | `[]` | Extra node_exporter flags |
 | `unattended_upgrades_mail` | `""` | Email for upgrade notifications (empty = disabled) |
 | `unattended_upgrades_auto_reboot` | `false` | Auto-reboot after kernel updates |
 | `unattended_upgrades_auto_reboot_time` | `02:00` | Auto-reboot time (if enabled) |
@@ -673,19 +676,27 @@ If no backup exists (e.g., the file has never been changed by the playbook), the
 
 ## Node Exporter
 
-Node exporter listens on `127.0.0.1:9100` by default (not exposed to the internet). To access metrics:
+Node exporter listens on `127.0.0.1:9100` by default (not exposed to the internet). Note that dev-sec's SSH hardening disables TCP forwarding (`AllowTcpForwarding no`), so `ssh -L` tunnels are refused.
 
-### Via SSH tunnel
+### Read metrics over SSH
 
 ```bash
-ssh -L 9100:localhost:9100 -p 2222 ubuntu@YOUR_SERVER_IP
+ssh -p 2222 ubuntu@YOUR_SERVER_IP 'curl -s 127.0.0.1:9100/metrics' | less
 ```
-
-Then open <http://localhost:9100/metrics> in your browser.
 
 ### From a remote Prometheus server
 
-Add a scrape job to your Prometheus config, using an SSH tunnel or a reverse proxy to reach port 9100.
+Bind node_exporter to the server's private address and allow only the Prometheus server through UFW:
+
+```yaml
+node_exporter_listen_address: "10.0.0.5:9100"     # this server's private IP
+ufw_allow_ports:
+  - { port: 9100, proto: tcp, from: "10.0.0.2" }   # the Prometheus server
+```
+
+### Upgrading and collectors
+
+Change `node_exporter_version` and run `make monitoring`: the installed version is checked on every run, and the new release is downloaded, verified against its checksum (pinned for the default version, otherwise the release's `sha256sums.txt`), installed and restarted. Collectors are set with `monitoring_node_exporter_collectors_enabled` (default `[systemd]`) and `monitoring_node_exporter_collectors_disabled`. The `processes` collector is off by default: dev-sec mounts `/proc` with `hidepid=2`, so it would only see node_exporter's own process.
 
 ## Multiple Servers
 
@@ -839,7 +850,10 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
     │   └── tasks/main.yml      # Git and GitHub CLI installation
     ├── apt_source/             # Helper role: deb822 source + checksum-pinned key + arch mapping
     └── monitoring/
-        ├── tasks/main.yml      # node_exporter installation
+        ├── defaults/main.yml   # Collectors, extra args, checksum override
+        ├── vars/main.yml       # Pinned release checksums, architecture map
+        ├── templates/node_exporter.service.j2
+        ├── tasks/main.yml      # node_exporter install/upgrade
         └── handlers/main.yml   # Restart node_exporter (with daemon-reload)
 ```
 
