@@ -18,40 +18,34 @@ This project adheres to the [Contributor Covenant](https://www.contributor-coven
    ```bash
    git checkout -b my-feature
    ```
-4. Install dependencies:
+4. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then set up the pinned toolchain:
    ```bash
-   make install
+   make setup
    ```
-5. Install [ansible-lint](https://docs.ansible.com/projects/lint/installing/):
-   ```bash
-   # macOS
-   brew install ansible-lint
-
-   # pip (any platform)
-   pip3 install ansible-lint
-   ```
+   This builds `.venv` (Python 3.13) from `uv.lock` with the exact `ansible-core`, `ansible-lint`, `yamllint` and `shellcheck` versions CI uses, installs the collections pinned in `requirements.yml` into `.ansible/collections`, and enables the commit-message hook.
 
 ## Making Changes
 
 - Keep changes focused and minimal. One feature or fix per PR.
 - Follow existing code patterns and Ansible best practices.
 - Use fully qualified collection names (e.g., `ansible.builtin.apt`, not `apt`).
-- Add variables to `group_vars/all.yml` and `group_vars/example.all.yml` if your change introduces new configuration.
-- Test your changes with `make dry-run` against a real Ubuntu 24.04+ server if possible.
+- Add new variables to `group_vars/example.all.yml` (and the README configuration table) if your change introduces new configuration. Your own `group_vars/all.yml` is gitignored.
+- Test your changes with `make dry-run` and `make run` against a throwaway Ubuntu 24.04+ server if possible.
+- Toolchain changes: edit `pyproject.toml` and run `uv lock`; collection changes: edit the exact pins in `requirements.yml` (including transitive dependencies) and run `make collections`. Commit `uv.lock` together with `pyproject.toml`.
 
 ## Before Submitting
 
-Run the linter and syntax check:
+Run the same checks CI runs:
 
 ```bash
-make check
+make lint
 ```
 
-This runs `ansible-lint`, syntax check, and a dry-run. Fix any errors before submitting.
+This runs `yamllint --strict`, `ansible-lint` (production profile), a syntax check of every playbook, and `shellcheck`. It needs no server. Fix any errors before submitting.
 
 ## Commit Messages
 
-This project uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). A git hook enforces this automatically when you run `make install`.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). A git hook enforces this automatically after `make setup`.
 
 Format: `<type>[optional scope]: <description>`
 
@@ -88,7 +82,7 @@ feat!: drop Ubuntu 22.04 support
 ## Reporting Issues
 
 - Use the issue templates provided.
-- Include your Ansible version (`ansible --version`) and target OS version.
+- Include your Ansible version (`uv run ansible --version`) and target OS version.
 - For playbook failures, include the full error output.
 
 ## Code Style
