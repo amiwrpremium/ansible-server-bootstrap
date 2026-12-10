@@ -1,12 +1,12 @@
 # ansible-server-bootstrap
 
-[![Lint](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml)
+[![CI](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml)
 [![Release](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/b06f39bab2b6443192dc03fde0ca53cc)](https://app.codacy.com/gh/amiwrpremium/ansible-server-bootstrap/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
 [![Latest Release](https://img.shields.io/github/v/release/amiwrpremium/ansible-server-bootstrap)](https://github.com/amiwrpremium/ansible-server-bootstrap/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04+-orange.svg)](https://ubuntu.com/)
-[![Ansible](https://img.shields.io/badge/Ansible-2.17+-red.svg)](https://docs.ansible.com/)
+[![ansible-core](https://img.shields.io/badge/ansible--core-2.21-red.svg)](https://docs.ansible.com/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://conventionalcommits.org)
 [![Keep a Changelog](https://img.shields.io/badge/Changelog-Keep%20a%20Changelog-blueviolet)](https://keepachangelog.com/en/1.1.0/)
 [![Hardened with Lynis](https://img.shields.io/badge/Hardened%20with-Lynis-blue)](https://cisofy.com/lynis/)
@@ -156,23 +156,22 @@ It operates on a key-only access model — user accounts are password-locked, su
 ## Prerequisites
 
 - A fresh Ubuntu 24.04+ VPS with root SSH access
-- Ansible installed on your local machine
+- [`uv`](https://docs.astral.sh/uv/) and `make` on your local machine (Ansible itself is installed for you)
 - An SSH key pair (ed25519 recommended)
 
-### Install Ansible
+### Install uv
 
-See the [official Ansible installation guide](https://docs.ansible.com/ansible/latest/installation_guide/) for full details.
+You don't install Ansible globally. `make setup` builds a project-local virtualenv (`.venv`, Python 3.13) from `uv.lock`, so you run exactly the `ansible-core`, `ansible-lint` and collection versions that CI tested. See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/) for other options.
 
 ```bash
 # macOS
-brew install ansible
+brew install uv
 
-# Ubuntu/Debian
-sudo apt install ansible
-
-# pip
-pip install ansible
+# Linux / macOS (official installer)
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
+
+Every `make` target runs its tools through `uv run --locked`. To use tools from your `PATH` instead, pass `RUN=` (e.g. `make lint RUN=`).
 
 ## Quick Start
 
@@ -183,13 +182,13 @@ git clone https://github.com/amiwrpremium/ansible-server-bootstrap.git
 cd ansible-server-bootstrap
 ```
 
-### Step 2: Install required Ansible collections
+### Step 2: Set up the toolchain
 
 ```bash
-make install
+make setup
 ```
 
-This installs `ansible.posix`, `community.general`, and `devsec.hardening` from Ansible Galaxy.
+This creates `.venv` from `uv.lock`, installs the exact collection versions pinned in `requirements.yml` (`ansible.posix`, `community.general`, `devsec.hardening` and their dependencies) into `.ansible/collections`, and enables the commit-message hook. Re-run it after pulling changes; it only reinstalls what changed. (`make install` still works as an alias.)
 
 ### Step 3: Copy the example config files
 
@@ -473,7 +472,7 @@ ansible-playbook playbook.yml -e "hostname=web-prod" -e "swap_size=2G" -e "ssh_p
 
 | Command | Description |
 |---------|-------------|
-| `make install` | Install required Ansible Galaxy collections |
+| `make setup` | Create the pinned venv, install pinned collections, enable the commit hook (`make install` is an alias) |
 | `make bootstrap` | First run: connects on port 22 with password auth |
 | `make run` | Run the full playbook (all roles) |
 | `make base` | Run only the base role |
@@ -482,9 +481,9 @@ ansible-playbook playbook.yml -e "hostname=web-prod" -e "swap_size=2G" -e "ssh_p
 | `make tools` | Run only the tools role |
 | `make monitoring` | Run only the monitoring role |
 | `make dry-run` | Preview changes without applying (check mode with diff) |
-| `make syntax` | Check playbook syntax |
-| `make lint` | Run ansible-lint on all playbooks |
-| `make check` | Run syntax check, lint, and dry-run |
+| `make syntax` | Syntax-check all four playbooks |
+| `make lint` | yamllint, ansible-lint, syntax checks and shellcheck (what CI runs) |
+| `make check` | Alias for `make lint` (needs no server; use `make dry-run` to preview against a host) |
 | `make ping` | Test connectivity to all hosts |
 | `make create-user` | Create a new sudo user (interactive) |
 | `make changelog` | Generate CHANGELOG.md from commit history |
@@ -721,18 +720,24 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
 ├── playbook.yml                # Main playbook (runs all roles)
 ├── create-user.yml             # Standalone playbook to create sudo users
 ├── Makefile                    # Convenience commands
-├── requirements.yml            # Required Ansible Galaxy collections
+├── pyproject.toml              # Pinned Python toolchain (ansible-core, linters)
+├── uv.lock                     # Locked versions + hashes for the toolchain
+├── .python-version             # Python version for the venv (3.13)
+├── requirements.yml            # Exact-pinned Ansible Galaxy collections
 ├── cliff.toml                  # git-cliff changelog configuration
 ├── CHANGELOG.md                # Auto-generated changelog
 ├── CONTRIBUTING.md             # Contribution guidelines
 ├── LICENSE                     # MIT license
-├── .ansible-lint               # Linter configuration
+├── .ansible-lint               # ansible-lint configuration (production profile)
+├── .yamllint                   # yamllint configuration
 ├── .githooks/
 │   └── commit-msg              # Conventional commit validation hook
 ├── .github/
 │   ├── workflows/
-│   │   ├── lint.yml            # CI: runs ansible-lint on push/PR
+│   │   ├── ci.yml              # CI: `make lint` + the `required` aggregator check
+│   │   ├── pr-meta.yml         # CI: Conventional Commit PR title and commit subjects
 │   │   └── release.yml         # CI: create release on semver tags
+│   ├── dependabot.yml          # Weekly grouped updates: Actions + uv toolchain
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml      # Bug report template
 │   │   └── feature_request.yml # Feature request template
@@ -848,14 +853,18 @@ This runs the playbook in check mode with diff output, showing what would change
 
 ### "A worker was found in a dead state" (control machine on Python 3.14 / macOS)
 
-On some newer control-machine setups — notably **macOS with Python 3.14** — Ansible's default OpenSSH connection plugin can crash its worker processes with `A worker was found in a dead state`. A reliable workaround is to switch the control machine to the `paramiko` transport:
+On **macOS with Python 3.14**, Ansible's OpenSSH connection plugin can crash its forked workers with `A worker was found in a dead state`. The project venv avoids this: `make setup` pins Python 3.13 (see `.python-version`), so run everything through `make` (or `uv run ...`) instead of a system-wide Ansible.
+
+If you previously worked around it with `ANSIBLE_TRANSPORT=paramiko` (in your shell profile or `Makefile.local`), remove that: paramiko was removed in ansible-core 2.21, and `make` prints a warning while it is still set.
+
+### "REMOTE HOST IDENTIFICATION HAS CHANGED" after rebuilding a server
+
+Host keys are trusted on first use (`StrictHostKeyChecking=accept-new` in `ansible.cfg`): a new server's key is recorded in `~/.ssh/known_hosts`, and a *changed* key is refused, because that is exactly what a man-in-the-middle looks like. If you rebuilt the server on the same IP, forget the old keys and run again:
 
 ```bash
-export ANSIBLE_TRANSPORT=paramiko
-export ANSIBLE_FORKS=1
+ssh-keygen -R YOUR_SERVER_IP
+ssh-keygen -R "[YOUR_SERVER_IP]:2222"
 ```
-
-Add those to your shell profile, or drop them in a gitignored `Makefile.local` (see the `-include Makefile.local` hook in the `Makefile`) so `make` picks them up automatically. This is a control-machine issue, not a server one; revert once `ansible-core` resolves the Python 3.14 incompatibility.
 
 ### "Error reading SSH protocol banner" / dropped connections on repeated runs
 
@@ -934,21 +943,15 @@ Don't just rerun `make run` — whatever broke the server is still in your `grou
 
 ## CI
 
-A GitHub Actions workflow (`.github/workflows/lint.yml`) runs `ansible-lint` on every push and pull request to `master`. To run it locally:
+Two GitHub Actions workflows gate every pull request to `master`:
 
-Install [ansible-lint](https://docs.ansible.com/projects/lint/installing/):
+- **CI** (`.github/workflows/ci.yml`) runs `make lint` (yamllint, ansible-lint, syntax checks of all playbooks, shellcheck, actionlint, and a [zizmor](https://docs.zizmor.sh/) security audit of the workflows) with the same pinned venv and collections as your machine. Its `required` job aggregates every other job and is the single check branch protection needs.
+- **PR metadata** (`.github/workflows/pr-meta.yml`) checks that the PR title (which becomes the squash-commit subject) and every commit subject follow Conventional Commits.
 
-```bash
-# macOS
-brew install ansible-lint
-
-# pip (any platform)
-pip3 install ansible-lint
-```
-
-Then run:
+Every workflow starts from `permissions: {}`, grants each job only what it needs, never persists the checkout token, and pins actions to full commit SHAs. To run the same checks locally:
 
 ```bash
+make setup   # once
 make lint
 ```
 

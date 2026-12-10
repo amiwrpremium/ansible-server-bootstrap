@@ -14,7 +14,7 @@
 
 ## Checklist
 
-- [ ] I ran `make check` and it passes
+- [ ] I ran `make lint` and it passes
 - [ ] I updated `group_vars/example.all.yml` if I added new variables
 - [ ] I updated the README if I added new features
 - [ ] I tested against a real Ubuntu 24.04+ server (if applicable)

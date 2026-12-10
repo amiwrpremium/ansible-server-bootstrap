@@ -1,47 +1,99 @@
 ---
 name: Release
 
+# Push a vX.Y.Z tag (made by `make release-prep` + a release PR) to publish.
+# workflow_dispatch is a dry run: same checks and notes, never publishes.
 on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  # Everything that runs third-party code (toolchain, collections, git-cliff)
+  # runs here, with a read-only token.
+  verify:
+    name: verify
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Install ansible-lint
-        run: pip install ansible-lint
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
 
-      - name: Install Ansible collections
-        run: ansible-galaxy collection install -r requirements.yml
+      # No caches in the release path: a poisoned cache must not reach a release.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
 
-      - name: Run ansible-lint
-        run: ansible-lint playbook.yml create-user.yml healthcheck.yml rollback.yml
+      - name: Install pinned toolchain and collections
+        run: make setup-ci
 
-      - name: Run syntax check
+      - name: Lint (same gate as CI)
+        run: make lint
+
+      - name: Check the tag is on master and has a CHANGELOG section
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          ansible-playbook playbook.yml --syntax-check
-          ansible-playbook create-user.yml --syntax-check
-          ansible-playbook healthcheck.yml --syntax-check
-          ansible-playbook rollback.yml --syntax-check
+          set -euo pipefail
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$TAG does not point at a commit on master"
+            exit 1
+          fi
+          if ! grep -Fq "## [${TAG#v}]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $TAG (run make release-prep in a release PR first)"
+            exit 1
+          fi
 
-      - name: Generate changelog
-        id: changelog
-        uses: orhun/git-cliff-action@f50e11560dce63f7c33227798f90b924471a88b5 # v4.8.0
-        with:
-          config: cliff.toml
-          args: --latest --strip header
+      - name: Generate release notes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then range=--latest; else range=--unreleased; fi
+          uv run --locked git-cliff "$range" --strip header --output release-notes.md
+          cat release-notes.md
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ github.ref_name }}
-          body: ${{ steps.changelog.outputs.content }}
+          name: release-notes
+          path: release-notes.md
+          retention-days: 7
+
+  # The only job with a write token. It runs no third-party code: the notes come
+  # in as an artifact and the release is created with the runner's own gh CLI.
+  publish:
+    name: publish
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write  # create the GitHub release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file release-notes.md --verify-tag
