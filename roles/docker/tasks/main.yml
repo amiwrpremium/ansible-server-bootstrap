@@ -1,4 +1,5 @@
 ---
+# apt simply skips packages that are not installed.
 - name: Remove conflicting packages
   ansible.builtin.apt:
     name:
@@ -10,71 +11,49 @@
       - containerd
       - runc
     state: absent
-  ignore_errors: true
 
-- name: Download Docker GPG key
-  ansible.builtin.get_url:
-    url: https://download.docker.com/linux/ubuntu/gpg
-    dest: /etc/apt/keyrings/docker.asc
-    mode: '0644'
-  register: docker_gpg_download
-  until: docker_gpg_download is succeeded
-  retries: 3
-  delay: 5
-
-- name: Get Ubuntu codename
-  ansible.builtin.shell: . /etc/os-release && echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}
-  register: docker_ubuntu_codename
-  changed_when: false
-
-- name: Add Docker repository
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
-      signed-by=/etc/apt/keyrings/docker.asc]
-      https://download.docker.com/linux/ubuntu
-      {{ docker_ubuntu_codename.stdout }} stable
-    filename: docker
-    state: present
-  register: docker_repo_add
-  until: docker_repo_add is succeeded
-  retries: 3
-  delay: 5
+- name: Add Docker's apt repository
+  ansible.builtin.include_role:
+    name: apt_source
+  vars:
+    apt_source_name: docker
+    apt_source_uris: [https://download.docker.com/linux/ubuntu]
+    apt_source_components: [stable]
+    apt_source_key_url: https://download.docker.com/linux/ubuntu/gpg
+    apt_source_key_checksum: "{{ docker_apt_key_checksum }}"
+    apt_source_key_filename: docker.asc
+    apt_source_legacy_files: [docker.list]
 
 - name: Install Docker
   ansible.builtin.apt:
-    name:
-      - docker-ce
-      - docker-ce-cli
-      - containerd.io
-      - docker-buildx-plugin
-      - docker-compose-plugin
+    name: "{{ docker_packages }}"
     state: present
-    update_cache: true
-  register: docker_install
-  until: docker_install is succeeded
+  register: docker__install
+  until: docker__install is succeeded
   retries: 3
   delay: 5
 
-- name: Start Docker
-  ansible.builtin.systemd:
-    name: docker
-    state: started
-    enabled: true
+# In --check on a fresh server Docker is not actually installed, so its config
+# directory, binary and unit do not exist yet.
+- name: Configure and start Docker
+  when: not (ansible_check_mode and docker__install is changed)
+  block:
+    - name: Configure the Docker daemon
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: >-
+          {{ (docker_daemon_options
+              | combine({'ip': docker_default_bind_ip} if docker_default_bind_ip | length > 0 else {}))
+             | to_nice_json(indent=2) }}{{ '\n' }}
+        owner: root
+        group: root
+        mode: '0644'
+        backup: true
+        validate: dockerd --validate --config-file=%s
+      notify: docker_restart_docker
 
-- name: Configure Docker daemon
-  ansible.builtin.copy:
-    dest: /etc/docker/daemon.json
-    content: |
-      {
-        "log-driver": "json-file",
-        "log-opts": {
-          "max-size": "10m",
-          "max-file": "3"
-        },
-        "storage-driver": "overlay2",
-        "live-restore": true
-      }
-    mode: '0644'
-    backup: true
-  notify: docker_restart_docker
+    - name: Start Docker
+      ansible.builtin.systemd_service:
+        name: docker
+        state: started
+        enabled: true

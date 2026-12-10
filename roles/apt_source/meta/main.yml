@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  role_name: apt_source
+  author: amiwrpremium
+  description: "Helper: a third-party apt repository as a deb822 source with a checksum-pinned signing key"
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+dependencies: []

@@ -143,16 +143,18 @@ It operates on a key-only access model — user accounts are password-locked, su
 ### Docker (`roles/docker`)
 
 - Removes conflicting packages (`docker.io`, `podman-docker`, etc.)
-- Installs Docker CE, CLI, containerd, buildx, and compose plugin from the official Docker repository
-- Configures Docker daemon:
+- Installs Docker CE, CLI, containerd, buildx, and compose plugin from the official Docker repository, added as a deb822 source for the host's architecture (amd64 or arm64) with a **checksum-pinned signing key** (`docker_apt_key_checksum`)
+- Configures Docker daemon (`docker_daemon_options`, validated with `dockerd --validate` before it is written):
   - JSON file log driver with rotation (10MB max, 3 files)
   - `overlay2` storage driver
   - Live restore enabled (containers survive daemon restarts)
 
+> **Published container ports bypass UFW.** Docker inserts its own iptables rules ahead of UFW's, so `docker run -p 8080:80 ...` is reachable from the internet even though UFW denies incoming traffic. Publish only what you mean to expose: bind to localhost explicitly (`-p 127.0.0.1:8080:80`), or set `docker_default_bind_ip: "127.0.0.1"` so a bare `-p` binds to localhost and public ports need an explicit `-p 0.0.0.0:80:80`.
+
 ### Tools (`roles/tools`)
 
-- Installs and configures Git (default branch: `master`, editor: `vim`)
-- Installs GitHub CLI (`gh`) from the official apt repository
+- Installs Git; optional system-wide settings for every user via `tools_git_system_config` (written to `/etc/gitconfig`)
+- Installs GitHub CLI (`gh`) from GitHub's apt repository (deb822 source, checksum-pinned key `tools_gh_apt_key_checksum`); `tools_gh_enabled: false` skips it
 
 ### Monitoring (`roles/monitoring`)
 
@@ -490,6 +492,11 @@ All variables are in `group_vars/all.yml` (start from `group_vars/example.all.ym
 | `fail2ban_recidive_bantime` | `604800` | Recidive ban duration in seconds (1 week) |
 | `fail2ban_recidive_findtime` | `86400` | Recidive lookback window in seconds (1 day) |
 | `fail2ban_recidive_maxretry` | `5` | Previous bans within `findtime` that trigger recidive escalation |
+| `docker_daemon_options` | log rotation, overlay2, live-restore | Contents of `/etc/docker/daemon.json` |
+| `docker_default_bind_ip` | `""` | Default bind address for published ports; `"127.0.0.1"` keeps a bare `-p` off the internet (see the Docker section) |
+| `docker_apt_key_checksum` | pinned `sha256:` | Checksum of Docker's apt signing key; a rotated key fails the run until updated |
+| `tools_gh_enabled` | `true` | Install the GitHub CLI |
+| `tools_git_system_config` | `{}` | System-wide git settings, e.g. `{init.defaultBranch: main}` |
 | `node_exporter_version` | `1.11.1` | Prometheus node_exporter version |
 | `node_exporter_listen_address` | `127.0.0.1:9100` | node_exporter listen address |
 | `unattended_upgrades_mail` | `""` | Email for upgrade notifications (empty = disabled) |
@@ -824,10 +831,13 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
     │       ├── lynis-custom.prf.j2      # Lynis audit profile
     │       └── rsyslog-remote.conf.j2   # Remote syslog forwarding
     ├── docker/
+    │   ├── defaults/main.yml   # Packages, pinned apt key, daemon.json options, bind address
     │   ├── tasks/main.yml      # Docker CE installation and configuration
     │   └── handlers/main.yml   # Restart Docker
     ├── tools/
+    │   ├── defaults/main.yml   # GitHub CLI toggle + pinned key, system git settings
     │   └── tasks/main.yml      # Git and GitHub CLI installation
+    ├── apt_source/             # Helper role: deb822 source + checksum-pinned key + arch mapping
     └── monitoring/
         ├── tasks/main.yml      # node_exporter installation
         └── handlers/main.yml   # Restart node_exporter (with daemon-reload)
