@@ -20,7 +20,7 @@ endif
 .PHONY: setup setup-ci install venv hooks collections \
 	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check \
 	bootstrap run dry-run ping create-user base security docker tools monitoring \
-	changelog audit healthcheck rollback
+	changelog release-prep audit healthcheck rollback
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -120,8 +120,19 @@ tools:
 monitoring:
 	$(RUN) ansible-playbook playbook.yml --tags monitoring
 
+# Preview the changelog including unreleased changes. CHANGELOG.md is committed
+# only in a release PR (see release-prep).
 changelog:
 	$(RUN) git-cliff --output CHANGELOG.md
+
+# Start a release PR: work out the next version from the Conventional Commits
+# since the last tag (a breaking change bumps the major) and write CHANGELOG.md
+# for it. Then commit as `chore(release): vX.Y.Z`, open a PR, and after it is
+# merged tag the merge commit: git tag -a vX.Y.Z -m vX.Y.Z <sha> && git push origin vX.Y.Z
+release-prep:
+	@version=$$($(RUN) git-cliff --bumped-version) && \
+	  echo "Preparing $$version" && \
+	  $(RUN) git-cliff --tag "$$version" --output CHANGELOG.md
 
 audit:
 	$(RUN) ansible all -b -a "lynis audit system --quick --no-colors"
