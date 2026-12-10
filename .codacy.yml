@@ -1,0 +1,5 @@
+---
+# Generated lock files are not source code; keep them out of Codacy's
+# complexity/duplication metrics.
+exclude_paths:
+  - "uv.lock"
