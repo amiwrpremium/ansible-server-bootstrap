@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: tools
+  author: amiwrpremium
+  description: "Git and the GitHub CLI"
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+# Ordering between roles is the playbook's job; shared steps are reached with
+# import_role/include_role (e.g. ssh_access), not dependencies.
+dependencies: []

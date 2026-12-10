@@ -1,0 +1,14 @@
+---
+galaxy_info:
+  role_name: admin_user
+  author: amiwrpremium
+  description: "Create or adopt the non-root sudo admin user and move the connection to it"
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+# Ordering between roles is the playbook's job; shared steps are reached with
+# import_role/include_role (e.g. ssh_access), not dependencies.
+dependencies: []

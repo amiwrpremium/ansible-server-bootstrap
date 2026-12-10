@@ -1,9 +1,17 @@
 ---
-- name: Restart journald
-  ansible.builtin.systemd:
+# Tasks notify the `listen` topics, never handler names: names stay unique
+# across the play (dev-sec's os_hardening also defines "Restart journald" and
+# "Reload systemd"), and a handler can be renamed without touching its callers.
+
+- name: Restart journald (base)
+  ansible.builtin.systemd_service:
     name: systemd-journald
     state: restarted
+  listen: base_restart_journald
 
-- name: Reload systemd daemon
-  ansible.builtin.systemd:
-    daemon_reload: true
+# DefaultLimitNOFILE lives in the manager's own config (system.conf), which a
+# daemon-reload does not re-read; it takes a re-exec of the systemd manager.
+- name: Re-execute the systemd manager (base)
+  ansible.builtin.systemd_service:
+    daemon_reexec: true
+  listen: base_reexec_systemd

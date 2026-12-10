@@ -102,3 +102,5 @@ feat!: drop Ubuntu 22.04 support
 - Use `true`/`false` for booleans, not `yes`/`no`.
 - Use 2-space indentation in YAML.
 - Add `changed_when` to `command`/`shell` tasks where appropriate.
+- Handlers: give each a unique, readable name ending in its role (`Restart Docker (docker)`) and a `listen:` topic named `<role>_<verb>_<object>` (`docker_restart_docker`). Tasks `notify:` the topic, never a handler name, so names can't collide with dev-sec's handlers and can change without touching callers.
+- Every role has a `meta/main.yml`; ordering between roles belongs in `playbook.yml`, so `dependencies:` stays empty.

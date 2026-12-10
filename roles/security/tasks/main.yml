@@ -239,7 +239,7 @@
     mode: '0644'
     backup: true
   when: remote_syslog_host | length > 0
-  notify: Restart rsyslog
+  notify: security_restart_rsyslog
   tags: [syslog]
 
 - name: Remove remote syslog forwarding config when disabled
@@ -247,7 +247,7 @@
     path: /etc/rsyslog.d/50-remote.conf
     state: absent
   when: remote_syslog_host | length == 0
-  notify: Restart rsyslog
+  notify: security_restart_rsyslog
   tags: [syslog]
 
 - name: Enable rsyslog service
@@ -277,7 +277,7 @@
     group: root
     mode: '0644'
     backup: true
-  notify: Restart fail2ban
+  notify: security_restart_fail2ban
   tags: [fail2ban]
 
 - name: Enable fail2ban
