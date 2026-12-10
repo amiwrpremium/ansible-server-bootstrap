@@ -72,7 +72,8 @@ import sys, yaml
 src, pub = sys.argv[1], open(sys.argv[2]).read().strip()
 with open(f"{src}/group_vars/example.all.yml") as f:
     cfg = yaml.safe_load(f)
-cfg.update({"ssh_public_keys": [pub], "hostname": "asb-e2e", "swap_size": "512M"})
+# A hostname that differs from cloud-init's local-hostname, so a reset at boot shows.
+cfg.update({"ssh_public_keys": [pub], "hostname": "asb-e2e-host", "swap_size": "512M"})
 with open(f"{src}/group_vars/all.yml", "w") as f:
     yaml.safe_dump(cfg, f, sort_keys=False)
 PY
@@ -137,6 +138,7 @@ sleep 15
 wait_banner 2222 120 || die "SSH did not come back on 2222 after a reboot"
 admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw status | grep -q "Status: active"' \
   || die "after reboot: admin login, swap or UFW is not as expected"
+[ "$(admin_ssh hostname)" = asb-e2e-host ] || die "after reboot the hostname is '$(admin_ssh hostname)', not asb-e2e-host"
 
 log "make healthcheck"
 make -C "$SRC" healthcheck 2>&1 | tee "$DIAG/healthcheck.log"

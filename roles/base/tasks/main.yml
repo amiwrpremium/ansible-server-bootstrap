@@ -10,6 +10,24 @@
     line: "127.0.1.1 {{ hostname }}"
     state: present
 
+# cloud-init's update_hostname runs on every boot and would put the provider's
+# hostname back, undoing the task above after each reboot.
+- name: Check for cloud-init configuration
+  ansible.builtin.stat:
+    path: /etc/cloud/cloud.cfg.d
+  register: base__cloud_cfg_d
+
+- name: Keep cloud-init from resetting the hostname at boot
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-ansible-server-bootstrap.cfg
+    content: |
+      # Managed by ansible-server-bootstrap: the hostname is set by Ansible.
+      preserve_hostname: true
+    owner: root
+    group: root
+    mode: '0644'
+  when: base__cloud_cfg_d.stat.isdir | default(false)
+
 - name: Set timezone
   community.general.timezone:
     name: "{{ timezone }}"
@@ -36,15 +54,22 @@
   retries: 3
   delay: 5
 
-- name: Upgrade all packages
+- name: Validate base_apt_upgrade
+  ansible.builtin.assert:
+    that: base_apt_upgrade in ['safe', 'dist', 'none']
+    fail_msg: "base_apt_upgrade must be safe, dist or none. Got: {{ base_apt_upgrade }}"
+    quiet: true
+
+- name: Upgrade installed packages ({{ base_apt_upgrade }})
   ansible.builtin.apt:
-    upgrade: dist
+    upgrade: "{{ base_apt_upgrade }}"
     autoremove: true
     autoclean: true
-  register: base_apt_upgrade
-  until: base_apt_upgrade is succeeded
+  register: base__apt_upgrade
+  until: base__apt_upgrade is succeeded
   retries: 3
   delay: 5
+  when: base_apt_upgrade != 'none'
 
 - name: Install essential packages
   ansible.builtin.apt:
@@ -80,19 +105,38 @@
     state: directory
     mode: '0755'
 
-- name: Configure systemd journal size limit
-  ansible.builtin.lineinfile:
-    path: /etc/systemd/journald.conf
-    regexp: '^#?SystemMaxUse='
-    line: 'SystemMaxUse=500M'
+# Drop-ins instead of editing the packaged journald.conf / system.conf: package
+# upgrades never conflict with them, and they are easy to see and remove.
+- name: Create systemd drop-in directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - /etc/systemd/journald.conf.d
+    - /etc/systemd/system.conf.d
+
+- name: Limit the journal size
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-ansible-server-bootstrap.conf
+    content: |
+      # Managed by ansible-server-bootstrap
+      [Journal]
+      SystemMaxUse=500M
+      SystemMaxFileSize=50M
+    owner: root
+    group: root
+    mode: '0644'
   notify: base_restart_journald
 
-- name: Configure systemd journal file size limit
+# Earlier releases edited the packaged file in place.
+- name: Remove journal limits from the packaged journald.conf
   ansible.builtin.lineinfile:
     path: /etc/systemd/journald.conf
-    regexp: '^#?SystemMaxFileSize='
-    line: 'SystemMaxFileSize=50M'
-  notify: base_restart_journald
+    regexp: '^(SystemMaxUse=500M|SystemMaxFileSize=50M)$'
+    state: absent
 
 - name: Gather service facts
   ansible.builtin.service_facts:
@@ -127,48 +171,10 @@
     enabled: true
   when: "'chrony.service' not in ansible_facts.services"
 
-- name: Check if swap file exists
-  ansible.builtin.stat:
-    path: /swapfile
-  register: base_swap_file
-
-- name: Create swap file
-  ansible.builtin.command: fallocate -l {{ swap_size }} /swapfile
-  when: not base_swap_file.stat.exists
-  changed_when: true
-
-- name: Set swap file permissions
-  ansible.builtin.file:
-    path: /swapfile
-    mode: '0600'
-    owner: root
-    group: root
-  when: not base_swap_file.stat.exists
-
-- name: Format swap file
-  ansible.builtin.command: mkswap /swapfile
-  when: not base_swap_file.stat.exists
-  changed_when: true
-
-- name: Enable swap file
-  ansible.builtin.command: swapon /swapfile
-  when: not base_swap_file.stat.exists
-  changed_when: true
-
-- name: Add swap to fstab
-  ansible.builtin.lineinfile:
-    path: /etc/fstab
-    regexp: '^/swapfile'
-    line: '/swapfile none swap sw 0 0'
-    state: present
-    backup: true
-
-- name: Set swappiness
-  ansible.posix.sysctl:
-    name: vm.swappiness
-    value: "{{ swap_swappiness }}"
-    state: present
-    reload: true
+# Containers share the host's swap and cannot manage their own.
+- name: Manage the swap file
+  ansible.builtin.import_tasks: swap.yml
+  when: ansible_facts['virtualization_type'] not in ['lxc', 'docker', 'container', 'podman', 'openvz', 'systemd-nspawn']
 
 - name: Find noisy MOTD scripts
   ansible.builtin.stat:
@@ -207,39 +213,73 @@
     msg: "nofile_limit must be between 1024 and 1048576. Got: {{ nofile_limit }}"
   when: nofile_limit | int < 1024 or nofile_limit | int > 1048576
 
-- name: Set file descriptor limits
+# nofile_limit is the soft limit. The hard limit is never lowered below
+# systemd's default (524288): a hard limit equal to the soft one would stop
+# services from raising their own limit when they need to.
+- name: Set file descriptor limits for login sessions
   ansible.builtin.copy:
     dest: /etc/security/limits.d/99-nofile.conf
     content: |
+      # Managed by ansible-server-bootstrap
       * soft nofile {{ nofile_limit }}
-      * hard nofile {{ nofile_limit }}
+      * hard nofile {{ [nofile_limit | int, 524288] | max }}
       root soft nofile {{ nofile_limit }}
-      root hard nofile {{ nofile_limit }}
+      root hard nofile {{ [nofile_limit | int, 524288] | max }}
+    owner: root
+    group: root
     mode: '0644'
 
-- name: Set systemd default file descriptor limit
+- name: Set the default file descriptor limit for services
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/50-nofile.conf
+    content: |
+      # Managed by ansible-server-bootstrap
+      [Manager]
+      DefaultLimitNOFILE={{ nofile_limit }}:{{ [nofile_limit | int, 524288] | max }}
+    owner: root
+    group: root
+    mode: '0644'
+  notify: base_reexec_systemd
+
+# Earlier releases edited the packaged system.conf in place.
+- name: Remove the file descriptor limit from the packaged system.conf
   ansible.builtin.lineinfile:
     path: /etc/systemd/system.conf
-    regexp: '^#?DefaultLimitNOFILE='
-    line: 'DefaultLimitNOFILE={{ nofile_limit }}'
+    regexp: '^DefaultLimitNOFILE='
+    state: absent
   notify: base_reexec_systemd
 
 - name: Remove snapd
-  ansible.builtin.apt:
-    name:
-      - snapd
-      - lxd-agent-loader
-    state: absent
-    purge: true
-  ignore_errors: true
+  when: base_remove_snapd | bool
+  block:
+    # Purging snapd removes the installed snaps and unmounts them first. A
+    # package that is not installed is simply skipped by apt.
+    - name: Purge snapd
+      ansible.builtin.apt:
+        name:
+          - snapd
+          - lxd-agent-loader
+        state: absent
+        purge: true
 
-- name: Remove snap directories
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /snap
-    - /var/snap
-    - /var/lib/snapd
-    - /var/cache/snapd
-  ignore_errors: true
+    - name: Keep snapd from being installed again as a dependency
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/no-snapd.pref
+        content: |
+          # Managed by ansible-server-bootstrap
+          Package: snapd
+          Pin: release a=*
+          Pin-Priority: -10
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Remove leftover snap directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /snap
+        - /var/snap
+        - /var/lib/snapd
+        - /var/cache/snapd

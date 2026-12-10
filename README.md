@@ -82,13 +82,14 @@ It operates on a key-only access model — user accounts are password-locked, su
 
 ### Base (`roles/base`)
 
-- Sets hostname, timezone, and locale (`en_US.UTF-8`)
-- Full `apt dist-upgrade` with autoremove and autoclean
+- Sets hostname (kept across reboots on cloud images: cloud-init's `preserve_hostname`), timezone, and locale (`en_US.UTF-8`)
+- Upgrades installed packages on every run (`base_apt_upgrade`: `safe` by default, never removes packages) with autoremove and autoclean
 - Installs essential packages: `htop`, `tmux`, `vim`, `jq`, `curl`, `wget`, `unzip`, `ncdu`, `tree`, `net-tools`, `dnsutils`, `iotop`, `sysstat`, `logrotate`, and more
-- Creates a 1G swap file with swappiness set to 10
-- Configures journald log limits (500M total, 50M per file)
+- Manages a 1G swap file (swappiness 10) that heals itself after an interrupted run and is resized when `swap_size` changes
+- Configures journald log limits (500M total, 50M per file) via a drop-in
 - Enables NTP time sync via `systemd-timesyncd`
-- Increases file descriptor limits to 65535 (configurable, validated between 1024-1048576)
+- Raises the file descriptor soft limit to 65535 for logins and services (configurable, validated between 1024-1048576) via drop-ins
+- Purges snapd and pins it out of apt (`base_remove_snapd`)
 - Configures bash history: 10k entries, timestamps, deduplication, immediate append
 - Disables noisy Ubuntu MOTD scripts (Ubuntu Pro ads, ESM nags, release upgrade prompts)
 - Removes `snapd` completely
@@ -469,8 +470,12 @@ All variables are in `group_vars/all.yml` (start from `group_vars/example.all.ym
 | `hostname` | `server` | Server hostname |
 | `timezone` | `UTC` | Server timezone |
 | `system_locale` | `en_US.UTF-8` | System locale |
-| `nofile_limit` | `65535` | Max open file descriptors (1024-1048576) |
-| `swap_size` | `1G` | Swap file size |
+| `nofile_limit` | `65535` | Soft limit for open file descriptors (1024-1048576), for login sessions and services; the hard limit is never lowered below 524288 |
+| `swap_size` | `1G` | Swap file size; changing it resizes the file on the next run |
+| `base_swap_enabled` | `true` | Manage a swap file; `false` removes it (skipped in containers) |
+| `base_swap_file` | `/swapfile` | Swap file path |
+| `base_apt_upgrade` | `safe` | Package upgrades on every run: `safe` (never removes packages), `dist`, or `none` |
+| `base_remove_snapd` | `true` | Purge snapd and pin it out of apt |
 | `swap_swappiness` | `10` | Swap aggressiveness (0-100, lower = less swap) |
 | `ssh_max_auth_tries` | `3` | Max SSH authentication attempts |
 | `ssh_allow_groups` | `["sudo", "root"]` | Groups allowed to SSH in. Must include `sudo` (the admin user's group); empty list disables the restriction. |
