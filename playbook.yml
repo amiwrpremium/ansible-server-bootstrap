@@ -1,4 +1,7 @@
 ---
+- name: Preflight
+  ansible.builtin.import_playbook: preflight.yml
+
 - name: Server Bootstrap
   hosts: all
   become: true
@@ -9,44 +12,38 @@
       ansible.builtin.fail:
         msg: "This playbook requires Ubuntu 24.04 or later. Detected: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
       when: ansible_facts['distribution'] != 'Ubuntu' or ansible_facts['distribution_version'] is version('24.04', '<')
+      tags: [always]
 
-    - name: Detect deprecated ssh_public_key scalar
-      ansible.builtin.fail:
-        msg: |
-          `ssh_public_key` (scalar) has been replaced by `ssh_public_keys` (list).
-          Update group_vars/all.yml:
-            ssh_public_keys:
-              - "ssh-ed25519 AAAA... you@example.com"
-      when: ssh_public_key is defined
-
-    - name: Validate ssh_public_keys is configured
-      ansible.builtin.fail:
-        msg: "ssh_public_keys is not configured. Set at least one real key in group_vars/all.yml."
-      when: ssh_public_keys | length == 0 or 'CHANGE_ME' in ssh_public_keys
-
-    - name: Validate each SSH public key format
-      ansible.builtin.fail:
-        msg: "Invalid SSH public key format: '{{ item[:40] }}...'. Expected: 'ssh-ed25519 AAAA...' or similar."
-      loop: "{{ ssh_public_keys }}"
-      when: not (item is match("^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\\.com) [A-Za-z0-9+/=]+"))
-
-    - name: Validate ansible_host is configured
-      ansible.builtin.fail:
-        msg: "ansible_host is not configured. Set the server IP in inventory/hosts.yml"
-      when: ansible_host == 'CHANGE_ME' or ansible_host | length == 0
-
-    - name: Validate admin_user is configured
-      ansible.builtin.fail:
-        msg: "admin_user must be set to a non-root username (the account you log in as after bootstrap). Got: '{{ admin_user | default('') }}'"
-      when: admin_user | default('') | length == 0 or admin_user == 'root'
-
-  # admin_user runs first so the non-root login exists before security locks SSH
-  # down; security runs last so the port change + root-login disable happen only
-  # after every other role has completed on the initial connection.
+  # admin_user runs first and always (whatever --tags you pass): it guarantees the
+  # non-root login exists and moves the connection onto it before anything can
+  # disable root. security runs last: SSH moves to its final port and user only
+  # after every other role has completed, inside an on-host lockout guard.
   roles:
-    - { role: admin_user, tags: ['admin_user'] }
+    - { role: admin_user, tags: ['admin_user', 'always'] }
     - { role: base, tags: ['base'] }
     - { role: docker, tags: ['docker'] }
     - { role: tools, tags: ['tools'] }
     - { role: monitoring, tags: ['monitoring'] }
     - { role: security, tags: ['security'] }
+
+  post_tasks:
+    - name: Final access check (fresh admin key login and passwordless sudo)
+      ansible.builtin.import_role:
+        name: ssh_access
+        tasks_from: connect
+      vars:
+        # The current port: with --tags that skip the security role during a
+        # bootstrap, sshd has not moved yet.
+        ssh_access_port: "{{ ansible_port }}"
+      tags: [always]
+
+    - name: Remind to update the inventory
+      ansible.builtin.debug:
+        msg: >-
+          SSH is now {{ ansible_user }}@{{ ansible_host | default(inventory_hostname) }}:{{ ansible_port }}.
+          Set ansible_user: {{ ansible_user }} and ansible_port: {{ ansible_port }} in inventory/hosts.yml
+          so the next `make run` connects there.
+      when: >-
+        (ansible_port | int) != (preflight_inventory_port | int)
+        or ansible_user != preflight_inventory_user
+      tags: [always]

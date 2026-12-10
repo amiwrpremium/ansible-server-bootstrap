@@ -1,0 +1,20 @@
+---
+# Disarm the lockout guard once access through the new endpoint is proven. Fails
+# loudly if the guard already fired: SSH was reverted on the server.
+
+- name: Disarm the lockout guard
+  ansible.builtin.command: /usr/local/sbin/ssh-access-guard disarm
+  register: ssh_access_disarm
+  changed_when: "'prev-updated' in ssh_access_disarm.stdout"
+  failed_when: ssh_access_disarm.rc != 0
+  when: not ansible_check_mode
+
+- name: Explain a guard that already fired
+  ansible.builtin.fail:
+    msg: >-
+      The SSH lockout guard already fired, so the server restored its previous
+      sshd_config and reopened port {{ ssh_access_prev_port }}. See
+      `journalctl -t ssh-access-guard` on the server, fix the cause, and run again.
+  when:
+    - not ansible_check_mode
+    - ssh_access_disarm.rc | default(0) == 3

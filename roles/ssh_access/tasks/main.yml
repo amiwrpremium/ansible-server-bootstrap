@@ -1,0 +1,8 @@
+---
+# This role has no main entry point: use one of
+#   tasks_from: connect       re-point the connection and prove access
+#   tasks_from: guard_arm     arm the on-host lockout guard
+#   tasks_from: guard_disarm  disarm it once access is proven
+- name: Refuse to run ssh_access without an entry point
+  ansible.builtin.fail:
+    msg: "Include ssh_access with tasks_from: connect, guard_arm or guard_disarm."

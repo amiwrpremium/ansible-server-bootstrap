@@ -1,7 +1,10 @@
 ---
-# After bootstrap you connect as the non-root admin user (admin_user, default
-# `ubuntu`) on the hardened port with your key. The first run overrides these:
-# `make bootstrap` connects as the provider's initial user on port 22.
+# The steady state: you connect as the non-root admin user (admin_user, default
+# `ubuntu`) on the hardened port with your key. The first run starts elsewhere:
+# `make bootstrap` begins as BOOTSTRAP_USER (root) on BOOTSTRAP_PORT (22) and the
+# play switches to this endpoint by itself mid-run.
+# Use plain ansible_user/ansible_port here (not ansible_ssh_user/ansible_ssh_port),
+# and never override them with -e: the play must be able to re-point them.
 all:
   hosts:
     vps:

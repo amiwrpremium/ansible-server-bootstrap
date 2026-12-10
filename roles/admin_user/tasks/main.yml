@@ -48,6 +48,10 @@
   when: admin_user in reserved_users
   tags: [admin_user]
 
+# password_expire_max/expires: never expire. After dev-sec's os_hardening,
+# login.defs sets PASS_MAX_DAYS 60 for new accounts, and pam_unix enforces that
+# even when the password is locked: after 60 days key logins would be forced
+# into a password change and NOPASSWD sudo would fail.
 - name: Create the admin user
   ansible.builtin.user:
     name: "{{ admin_user }}"
@@ -55,6 +59,8 @@
     groups: sudo
     append: true
     create_home: true
+    password_expire_max: -1
+    expires: -1
     state: present
   tags: [admin_user]
 
@@ -72,4 +78,15 @@
     content: "{{ admin_user }} ALL=(ALL) NOPASSWD:ALL\n"
     mode: '0440'
     validate: '/usr/sbin/visudo -cf %s'
+  tags: [admin_user]
+
+# Gate 1: hand the connection to the admin user now, on the current port, while
+# sshd is untouched and the bootstrap login still works. If the admin login
+# fails here, nothing has been hardened yet.
+- name: Switch the connection to the admin user and prove access
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: connect
+  vars:
+    ssh_access_port: "{{ ansible_port | default(22) }}"
   tags: [admin_user]
