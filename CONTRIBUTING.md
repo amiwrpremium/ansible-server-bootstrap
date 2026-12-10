@@ -41,7 +41,7 @@ Run the same checks CI runs:
 make lint
 ```
 
-This runs `yamllint --strict`, `ansible-lint` (production profile), a syntax check of every playbook, and `shellcheck`. It needs no server. Fix any errors before submitting.
+This runs `yamllint --strict`, `ansible-lint` (production profile), a syntax check of every playbook, `shellcheck`, `actionlint` and a `zizmor` audit of the workflows. It needs no server. Fix any errors before submitting.
 
 ## Commit Messages
 
@@ -76,7 +76,7 @@ feat!: drop Ubuntu 22.04 support
 
 - Target the `master` branch.
 - Write a clear description of what your change does and why.
-- Use conventional commit messages.
+- Use conventional commit messages, and a Conventional Commit **PR title**: PRs are squash-merged, so the title becomes the commit subject on `master` (CI checks it).
 - If your PR adds a new feature, update the README accordingly.
 
 ## Reporting Issues
