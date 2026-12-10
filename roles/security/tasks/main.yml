@@ -43,6 +43,7 @@
     proto: tcp
     from_ip: "{{ item }}"
   loop: "{{ ufw_ssh_allow_from | default([]) }}"
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [ssh, firewall]
 
 - name: Rate limit SSH on custom port
@@ -50,6 +51,7 @@
     rule: limit
     port: "{{ ssh_port }}"
     proto: tcp
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [ssh, firewall]
 
 - name: Allow additional UFW ports
@@ -58,6 +60,7 @@
     port: "{{ item.port }}"
     proto: "{{ item.proto | default('tcp') }}"
   loop: "{{ ufw_allow_ports | default([]) }}"
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [firewall]
 
 # dev-sec's ssh_hardening expects a space-separated AllowGroups string, but our
@@ -154,17 +157,20 @@
   community.general.ufw:
     direction: incoming
     policy: deny
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [firewall]
 
 - name: Set UFW default allow outgoing
   community.general.ufw:
     direction: outgoing
     policy: allow
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [firewall]
 
 - name: Enable UFW
   community.general.ufw:
     state: enabled
+  when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [firewall]
 
 - name: Prove access through the enabled firewall
@@ -255,6 +261,7 @@
     name: rsyslog
     state: started
     enabled: true
+  when: not (ansible_check_mode and security_rsyslog_install is changed)
   tags: [syslog]
 
 # Fail2ban
@@ -278,6 +285,7 @@
     mode: '0644'
     backup: true
   notify: security_restart_fail2ban
+  when: not (ansible_check_mode and security_fail2ban_install is changed)
   tags: [fail2ban]
 
 - name: Enable fail2ban
@@ -285,6 +293,7 @@
     name: fail2ban
     state: started
     enabled: true
+  when: not (ansible_check_mode and security_fail2ban_install is changed)
   tags: [fail2ban]
 
 # Kernel hardening
@@ -292,10 +301,11 @@
 # delegated to dev-sec's os_hardening role (see "Harden the OS" below). BBR is
 # kept here because os_hardening does not manage congestion control.
 
-- name: Ensure the tcp_bbr module is available
+- name: Ensure the tcp_bbr module is available (now and at boot)
   community.general.modprobe:
     name: tcp_bbr
     state: present
+    persistent: present
   failed_when: false
   tags: [kernel]
 
@@ -392,26 +402,33 @@
   delay: 5
   tags: [updates]
 
-- name: Configure needrestart to automatic mode
-  ansible.builtin.lineinfile:
-    path: /etc/needrestart/needrestart.conf
-    regexp: '^\$nrconf\{restart\}'
-    line: "$nrconf{restart} = 'a';"
-  tags: [updates]
-
-# Keep needrestart's automatic mode from bouncing SSH during package upgrades,
-# which would drop the live admin/Ansible connection mid-run.
-- name: Exclude SSH from needrestart automatic restarts
-  ansible.builtin.copy:
-    dest: /etc/needrestart/conf.d/no-ssh-restart.conf
-    content: |
-      # Managed by ansible-server-bootstrap: never auto-restart SSH.
-      $nrconf{override_rc} = {
-          qr(^ssh(d)?\.service$) => 0,
-      };
+# One drop-in, loaded after the packaged needrestart.conf: automatic restarts,
+# except SSH (bouncing it mid-upgrade drops the live admin session). It sets
+# single keys, so the packaged exclusions (dbus, getty@, user@, ...) stay.
+- name: Configure needrestart (automatic restarts, never SSH)
+  ansible.builtin.template:
+    src: needrestart.conf.j2
+    dest: /etc/needrestart/conf.d/50-ansible-server-bootstrap.conf
     owner: root
     group: root
     mode: '0644'
+  when: not (ansible_check_mode and security_needrestart_install is changed)
+  tags: [updates]
+
+# Earlier releases replaced the whole override_rc hash (dropping the packaged
+# exclusions) and appended a restart line to the packaged file.
+- name: Remove the old needrestart drop-in
+  ansible.builtin.file:
+    path: /etc/needrestart/conf.d/no-ssh-restart.conf
+    state: absent
+  tags: [updates]
+
+- name: Remove the restart line earlier releases appended to needrestart.conf
+  ansible.builtin.lineinfile:
+    path: /etc/needrestart/needrestart.conf
+    regexp: "^\\$nrconf\\{restart\\} = 'a';$"
+    state: absent
+  when: not (ansible_check_mode and security_needrestart_install is changed)
   tags: [updates]
 
 # Audit tooling
@@ -433,6 +450,7 @@
     owner: root
     group: root
     mode: '0644'
+  when: not (ansible_check_mode and security_lynis_install is changed)
   tags: [audit]
 
 # Reboot check
