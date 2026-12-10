@@ -1,0 +1,47 @@
+---
+argument_specs:
+  main:
+    short_description: Create or adopt the admin user and move the connection to it
+    description:
+      - Creates (or adopts) admin_user as a member of `sudo` with passwordless sudo, never-expiring
+        password and account, and exactly ssh_public_keys as its authorized keys.
+      - Then re-points the connection at admin_user and proves a fresh key login and `sudo -n`.
+    options:
+      admin_user:
+        type: str
+        required: true
+        description: The non-root login after bootstrap (site-wide; also used by ssh_access, security and healthcheck).
+      admin_user_shell:
+        type: str
+        default: /bin/bash
+        description: Login shell.
+      ssh_public_keys:
+        type: list
+        elements: str
+        required: true
+        description: Public keys authorized for admin_user (site-wide).
+      ssh_authorized_keys_exclusive:
+        type: bool
+        default: true
+        description: Remove keys not in ssh_public_keys from admin_user's authorized_keys.
+
+  account:
+    short_description: Create or adopt one sudo account (used by main and create-user.yml)
+    options:
+      admin_user_account_name:
+        type: str
+        required: true
+        description: Account name (POSIX, not a reserved or system account).
+      admin_user_account_ssh_public_keys:
+        type: list
+        elements: str
+        required: true
+        description: Public keys to authorize.
+      admin_user_account_shell:
+        type: str
+        default: /bin/bash
+        description: Login shell.
+      admin_user_account_keys_exclusive:
+        type: bool
+        default: false
+        description: Make these the only authorized keys (remove all others).

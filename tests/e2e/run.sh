@@ -151,10 +151,17 @@ log "second run as the admin user is idempotent"
 make -C "$SRC" run 2>&1 | tee "$DIAG/run2.log"
 assert_idempotent "$DIAG/run2.log"
 
+log "create-user.yml adds a working sudo user"
+(cd "$SRC" && uv run --locked ansible-playbook create-user.yml -e username=deploy \
+  -e "user_ssh_public_key=$(cat "$WORK/id_ed25519.pub")" -e user_shell=/bin/bash) 2>&1 | tee "$DIAG/create-user.log"
+mapfile -t opts < <(ssh_opts)
+ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$WORK/id_ed25519" -p 2222 deploy@127.0.0.1 \
+  'sudo -n true && LC_ALL=C sudo chage -l deploy | grep -Eq "^Password expires[[:space:]]*: never$"' \
+  || die "the user from create-user.yml cannot log in, has no passwordless sudo, or will expire"
+
 # --- Negatives last: failed logins feed fail2ban ---------------------------------
 log "root login is refused even with an authorized key"
 admin_ssh 'sudo install -d -m 700 /root/.ssh && sudo cp ~/.ssh/authorized_keys /root/.ssh/authorized_keys'
-mapfile -t opts < <(ssh_opts)
 if ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$WORK/id_ed25519" -p 2222 root@127.0.0.1 true 2>/dev/null; then
   die "root logged in over SSH"
 fi

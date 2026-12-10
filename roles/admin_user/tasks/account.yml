@@ -1,0 +1,66 @@
+---
+# Create or adopt one sudo account with SSH keys and passwordless sudo. Entry
+# point for the admin user (tasks/main.yml) and for create-user.yml.
+
+- name: Validate the account name and keys
+  ansible.builtin.assert:
+    that:
+      - admin_user_account_name is match(admin_user__name_pattern)
+      - admin_user_account_name not in admin_user__reserved_names
+      - admin_user_account_ssh_public_keys | length > 0
+      - "'CHANGE_ME' not in admin_user_account_ssh_public_keys"
+      - admin_user_account_ssh_public_keys | reject('match', admin_user__ssh_key_pattern) | list | length == 0
+    fail_msg: >-
+      '{{ admin_user_account_name }}' must be a POSIX name (lowercase letter or underscore, then
+      [a-z0-9_-], max 32 chars) that is not reserved for the system, with at least one real SSH
+      public key ('ssh-ed25519 AAAA...', 'ssh-rsa AAAA...', 'ecdsa-sha2-... AAAA...' or a sk-* variant).
+    quiet: true
+
+- name: Look up an existing account of that name
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ admin_user_account_name }}"
+    fail_key: false
+
+# Adopting e.g. a daemon account would hand a service's identity a sudo login.
+- name: Refuse to adopt a system account
+  ansible.builtin.assert:
+    that: >-
+      (ansible_facts.getent_passwd | default({})).get(admin_user_account_name) is none
+      or (ansible_facts.getent_passwd[admin_user_account_name][1] | int) >= 1000
+    fail_msg: "'{{ admin_user_account_name }}' exists as a system account (UID below 1000); refusing to make it a sudo login."
+    quiet: true
+
+# password_expire_max/expires: never expire. After dev-sec's os_hardening,
+# login.defs sets PASS_MAX_DAYS 60 for new accounts, and pam_unix enforces that
+# even when the password is locked: after 60 days key logins would be forced
+# into a password change and NOPASSWD sudo would fail.
+- name: Create or adopt the account
+  ansible.builtin.user:
+    name: "{{ admin_user_account_name }}"
+    shell: "{{ admin_user_account_shell }}"
+    groups: sudo
+    append: true
+    create_home: true
+    password_expire_max: -1
+    expires: -1
+    state: present
+  register: admin_user__account
+
+# In --check a new account is not really created, so it has no home to key.
+- name: Authorize the SSH keys
+  ansible.posix.authorized_key:
+    user: "{{ admin_user_account_name }}"
+    key: "{{ admin_user_account_ssh_public_keys | join('\n') }}"
+    exclusive: "{{ admin_user_account_keys_exclusive | bool }}"
+    state: present
+  when: not (ansible_check_mode and admin_user__account is changed)
+
+- name: Grant passwordless sudo
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/{{ admin_user_account_name }}"
+    content: "{{ admin_user_account_name }} ALL=(ALL) NOPASSWD:ALL\n"
+    owner: root
+    group: root
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s

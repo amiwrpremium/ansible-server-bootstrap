@@ -19,81 +19,21 @@
       private: false
 
   tasks:
-    - name: Validate username format
-      ansible.builtin.fail:
-        msg: "Username must be POSIX-valid: lowercase letter or underscore start, then [a-z0-9_-], max 32 chars. Got: '{{ username }}'"
-      when: not (username is match("^[a-z_][a-z0-9_-]{0,31}$"))
-
-    - name: Reject system-reserved usernames
-      ansible.builtin.fail:
-        msg: "Refusing to create/modify user '{{ username }}' — reserved for the system."
+    # Same validation and recipe as the admin user (roles/admin_user/tasks/account.yml).
+    # Keys are added, not replaced: other keys of an existing user are kept.
+    - name: Create the sudo user
+      ansible.builtin.include_role:
+        name: admin_user
+        tasks_from: account
       vars:
-        reserved_users:
-          - root
-          - daemon
-          - bin
-          - sys
-          - sync
-          - games
-          - man
-          - lp
-          - mail
-          - news
-          - uucp
-          - proxy
-          - www-data
-          - backup
-          - list
-          - irc
-          - gnats
-          - nobody
-          - systemd-network
-          - systemd-resolve
-          - systemd-timesync
-          - messagebus
-          - syslog
-          - apt
-          - uuidd
-          - tcpdump
-          - landscape
-          - pollinate
-          - sshd
-          - lxd
-          - node_exporter
-      when: username in reserved_users
-
-    - name: Validate SSH public key format
-      ansible.builtin.fail:
-        msg: "SSH public key doesn't look valid. Expected format: 'ssh-ed25519 AAAA...', 'ssh-rsa AAAA...', 'ecdsa-sha2-... AAAA...', or a sk-* FIDO variant."
-      # yamllint disable-line rule:line-length
-      when: not (user_ssh_public_key is match("^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\\.com) [A-Za-z0-9+/=]+"))
-
-    - name: Create user
-      ansible.builtin.user:
-        name: "{{ username }}"
-        shell: "{{ user_shell }}"
-        groups: sudo
-        append: true
-        create_home: true
-        # Never expire: after hardening, login.defs ages new accounts (60 days) and
-        # pam_unix enforces it even for key-only users, breaking their logins.
-        password_expire_max: -1
-        expires: -1
-        state: present
-
-    - name: Add SSH key for user
-      ansible.posix.authorized_key:
-        user: "{{ username }}"
-        state: present
-        key: "{{ user_ssh_public_key }}"
-
-    - name: Allow passwordless sudo
-      ansible.builtin.copy:
-        dest: "/etc/sudoers.d/{{ username }}"
-        content: "{{ username }} ALL=(ALL) NOPASSWD:ALL"
-        mode: '0440'
-        validate: '/usr/sbin/visudo -cf %s'
+        admin_user_account_name: "{{ username }}"
+        admin_user_account_ssh_public_keys: ["{{ user_ssh_public_key }}"]
+        admin_user_account_shell: "{{ user_shell }}"
+        admin_user_account_keys_exclusive: false
 
     - name: Display created user info
       ansible.builtin.debug:
-        msg: "User '{{ username }}' created with sudo access and SSH key authentication."
+        msg: >-
+          User '{{ username }}' created with passwordless sudo and SSH key authentication.
+          {{ "Note: the admin user's keys are managed by ssh_public_keys and replaced on every run."
+             if username == admin_user | default('') else '' }}

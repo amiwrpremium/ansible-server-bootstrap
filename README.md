@@ -405,10 +405,13 @@ ansible-playbook create-user.yml \
 
 ### What it does
 
-- Creates the user with a home directory
-- Adds them to the `sudo` group
-- Configures passwordless sudo via `/etc/sudoers.d/`
-- Adds their SSH public key to `~/.ssh/authorized_keys`
+It runs the same validation and recipe as the admin user (`roles/admin_user/tasks/account.yml`):
+
+- Refuses invalid or system-reserved names, refuses to adopt an existing system account (UID below 1000), and validates the key format
+- Creates the user with a home directory and adds them to the `sudo` group
+- Sets the password and account to never expire (dev-sec's `PASS_MAX_DAYS 60` would otherwise lock key-only users out of `sudo` after 60 days)
+- Configures passwordless sudo via `/etc/sudoers.d/` (validated with `visudo`)
+- Adds their SSH public key to `~/.ssh/authorized_keys`, keeping any other keys
 
 ### Connect as the new user
 
@@ -825,7 +828,9 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
 │   └── all.yml                 # Your variables (gitignored)
 └── roles/
     ├── admin_user/
-    │   └── tasks/main.yml      # Create/adopt the admin user, key it, NOPASSWD sudo, switch to it
+    │   ├── meta/argument_specs.yml  # Input validation for both entry points
+    │   ├── tasks/main.yml      # The admin user: account.yml, then switch the connection to it
+    │   └── tasks/account.yml   # One sudo account (also used by create-user.yml)
     ├── ssh_access/             # Helper role (no main entry point)
     │   ├── tasks/connect.yml   # Re-point the connection + prove key login and sudo
     │   ├── tasks/guard_arm.yml / guard_disarm.yml
