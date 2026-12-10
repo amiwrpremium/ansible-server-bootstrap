@@ -8,8 +8,5 @@ exclude_paths:
   - .ansible/
   - .venv/
   - .github/
-skip_list:
-  - ignore-errors
-  - command-instead-of-shell
-  - no-changed-when
-  - risky-shell-pipe
+# No rules are skipped. Justify any exception inline with `# noqa: <rule>` on
+# the task it applies to.
