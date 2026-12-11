@@ -10,22 +10,49 @@
     line: "127.0.1.1 {{ hostname }}"
     state: present
 
+# Ubuntu reports UTC as "Etc/UTC" (UTC is an alias of it), so setting "UTC"
+# would show as a change on every run. Aliases are mapped to the canonical name.
 - name: Set timezone
   community.general.timezone:
-    name: "{{ timezone }}"
+    name: >-
+      {{ 'Etc/UTC' if timezone in ['UTC', 'Etc/UTC', 'Universal', 'Etc/Universal', 'Zulu', 'Etc/Zulu']
+         else timezone }}
 
 - name: Set locale
   community.general.locale_gen:
     name: "{{ system_locale }}"
     state: present
 
-- name: Set default locale
+# The system locale lives in /etc/locale.conf (read by systemd), with
+# /etc/default/locale (read by PAM) a symlink to it. Writing a regular file over
+# that symlink left locale.conf at the image's C.UTF-8, and the next
+# reconfiguration of the locales package (any upgrade, including unattended
+# ones) read both files and put C.UTF-8 back. LC_ALL is not set: locale.conf
+# does not support it, and LANG already covers every category.
+- name: Set the system locale
   ansible.builtin.copy:
-    dest: /etc/default/locale
+    dest: /etc/locale.conf
     content: |
       LANG={{ system_locale }}
-      LC_ALL={{ system_locale }}
+    owner: root
+    group: root
     mode: '0644'
+
+- name: Point /etc/default/locale at /etc/locale.conf
+  ansible.builtin.file:
+    src: ../locale.conf
+    dest: /etc/default/locale
+    state: link
+    force: true
+
+# The locales package also keeps its default in debconf and re-applies it on
+# reconfiguration; keep it in step.
+- name: Keep the locales package's default in step
+  ansible.builtin.debconf:
+    name: locales
+    question: locales/default_environment_locale
+    value: "{{ system_locale }}"
+    vtype: select
 
 - name: Update apt cache
   ansible.builtin.apt:
@@ -85,14 +112,14 @@
     path: /etc/systemd/journald.conf
     regexp: '^#?SystemMaxUse='
     line: 'SystemMaxUse=500M'
-  notify: Restart journald
+  notify: base_restart_journald
 
 - name: Configure systemd journal file size limit
   ansible.builtin.lineinfile:
     path: /etc/systemd/journald.conf
     regexp: '^#?SystemMaxFileSize='
     line: 'SystemMaxFileSize=50M'
-  notify: Restart journald
+  notify: base_restart_journald
 
 - name: Gather service facts
   ansible.builtin.service_facts:
@@ -222,8 +249,11 @@
     path: /etc/systemd/system.conf
     regexp: '^#?DefaultLimitNOFILE='
     line: 'DefaultLimitNOFILE={{ nofile_limit }}'
-  notify: Reload systemd daemon
+  notify: base_reexec_systemd
 
+# autoremove here: the package upgrade's autoremove runs earlier, so the
+# dependencies snapd leaves behind (e.g. squashfs-tools) would otherwise only
+# be removed by the next run.
 - name: Remove snapd
   ansible.builtin.apt:
     name:
@@ -231,6 +261,7 @@
       - lxd-agent-loader
     state: absent
     purge: true
+    autoremove: true
   ignore_errors: true
 
 - name: Remove snap directories

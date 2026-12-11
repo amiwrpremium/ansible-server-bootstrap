@@ -1,4 +1,13 @@
 ---
+# Make the bar explicit instead of depending on the ansible-lint version's default.
+profile: production
+# Never let lint install or upgrade collections: use the pinned set from
+# requirements.yml that `make setup` installed into .ansible/collections.
+offline: true
+exclude_paths:
+  - .ansible/
+  - .venv/
+  - .github/
 skip_list:
   - ignore-errors
   - command-instead-of-shell

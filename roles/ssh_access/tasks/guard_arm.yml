@@ -1,0 +1,35 @@
+---
+# Arm the on-host lockout guard before a change that can cut SSH access. If the
+# run does not disarm it within ssh_access_guard_timeout seconds (because the
+# new endpoint is unreachable, or the run died), the server restores the
+# sshd_config this run connected through and reopens that port in UFW.
+#
+# Sets: ssh_access_prev_port (the port sshd listens on before the change).
+
+- name: Read the port sshd listens on now
+  ansible.builtin.command: /usr/sbin/sshd -T
+  register: ssh_access_sshd_settings
+  changed_when: false
+  check_mode: false
+
+- name: Remember it as the fallback port
+  ansible.builtin.set_fact:
+    ssh_access_prev_port: "{{ ssh_access_sshd_settings.stdout | regex_search('(?m)^port (\\d+)$', '\\1') | first | int }}"
+
+- name: Install the lockout guard
+  ansible.builtin.copy:
+    src: ssh-access-guard
+    dest: /usr/local/sbin/ssh-access-guard
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Arm the lockout guard
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/ssh-access-guard
+      - arm
+      - "{{ ssh_access_guard_timeout | string }}"
+      - "{{ ssh_access_prev_port | string }}"
+  changed_when: false
+  when: not ansible_check_mode

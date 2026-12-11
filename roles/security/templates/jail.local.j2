@@ -3,13 +3,16 @@ bantime = {{ fail2ban_bantime }}
 findtime = {{ fail2ban_findtime }}
 maxretry = {{ fail2ban_maxretry }}
 banaction = ufw
-ignoreip = 127.0.0.1/8 ::1
+# Trusted SSH sources (ufw_ssh_allow_from) are never banned: with banaction=ufw a
+# ban is inserted above the allow rules and would lock out the control machine.
+ignoreip = {{ (['127.0.0.1/8', '::1'] + (ufw_ssh_allow_from | default([]))) | unique | join(' ') }}
 
 [sshd]
 enabled = true
 port = {{ ssh_port }}
 filter = sshd
-logpath = /var/log/auth.log
+logpath = %(sshd_log)s
+backend = %(sshd_backend)s
 maxretry = {{ fail2ban_maxretry }}
 bantime = {{ fail2ban_bantime }}
 findtime = {{ fail2ban_findtime }}
