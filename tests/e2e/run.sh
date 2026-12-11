@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test: boot a real Ubuntu 24.04 cloud image under KVM, bootstrap it
+# End-to-end test: boot a real Ubuntu cloud image under KVM, bootstrap it
 # exactly as a user would (`make bootstrap` with a root password on port 22),
 # then check the result from the outside:
 #
@@ -11,7 +11,8 @@
 # Linux + KVM only (GitHub's ubuntu-24.04 runners qualify). Needs: qemu-system-x86,
 # qemu-utils, cloud-image-utils, sshpass, gpgv + ubuntu-cloudimage-keyring, curl.
 #
-# Env: E2E_WORK (default: a temp dir), E2E_CACHE (image cache, default
+# Env: E2E_RELEASE (Ubuntu codename: noble = 24.04 (default), resolute = 26.04),
+# E2E_WORK (default: a temp dir), E2E_CACHE (image cache, default
 # ~/.cache/asb-e2e), E2E_IMAGE_SERIAL (default: current), E2E_KEEP=1 (leave the VM
 # running for inspection).
 set -euo pipefail
@@ -93,10 +94,12 @@ all:
 EOF
 
 # --- VM ----------------------------------------------------------------------
-serial=${E2E_IMAGE_SERIAL:-$(curl -fsSL https://cloud-images.ubuntu.com/noble/current/unpacked/build-info.txt | sed -n 's/^serial=//p')}
+release=${E2E_RELEASE:-noble}
+[[ $release =~ ^[a-z]+$ ]] || die "E2E_RELEASE must be an Ubuntu codename (got '$release')"
+serial=${E2E_IMAGE_SERIAL:-$(curl -fsSL "https://cloud-images.ubuntu.com/$release/current/unpacked/build-info.txt" | sed -n 's/^serial=//p')}
 [[ $serial =~ ^[0-9]{8}(\.[0-9]+)?$ ]] || die "could not resolve the cloud image serial (got '$serial')"
-log "image noble/$serial"
-image=$(fetch_image "$serial")
+log "image $release/$serial"
+image=$(fetch_image "$release" "$serial")
 log "booting the VM"
 boot_vm "$image"
 wait_banner 2022 "$BOOT_TRIES" || die "the VM never offered SSH on port 22"
