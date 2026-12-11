@@ -51,7 +51,7 @@
     remote_src: true
     mode: '0755'
   when: not monitoring_node_exporter_binary.stat.exists
-  notify: Restart node_exporter
+  notify: monitoring_restart_node_exporter
 
 - name: Cleanup
   ansible.builtin.file:
@@ -85,9 +85,7 @@
       [Install]
       WantedBy=multi-user.target
     mode: '0644'
-  notify:
-    - Reload systemd
-    - Restart node_exporter
+  notify: monitoring_restart_node_exporter
 
 - name: Start node_exporter
   ansible.builtin.systemd:
