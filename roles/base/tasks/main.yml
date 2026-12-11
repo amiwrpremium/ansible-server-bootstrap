@@ -23,23 +23,36 @@
     name: "{{ system_locale }}"
     state: present
 
-# The locales package re-applies its debconf default to /etc/default/locale
-# whenever it is upgraded (cloud images ship C.UTF-8 there), which silently
-# reverted the locale after the next package upgrade. Set the default there too.
-- name: Make the default locale survive locales package upgrades
+# The system locale lives in /etc/locale.conf (read by systemd), with
+# /etc/default/locale (read by PAM) a symlink to it. Writing a regular file over
+# that symlink left locale.conf at the image's C.UTF-8, and the next
+# reconfiguration of the locales package (any upgrade, including unattended
+# ones) read both files and put C.UTF-8 back. LC_ALL is not set: locale.conf
+# does not support it, and LANG already covers every category.
+- name: Set the system locale
+  ansible.builtin.copy:
+    dest: /etc/locale.conf
+    content: |
+      LANG={{ system_locale }}
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Point /etc/default/locale at /etc/locale.conf
+  ansible.builtin.file:
+    src: ../locale.conf
+    dest: /etc/default/locale
+    state: link
+    force: true
+
+# The locales package also keeps its default in debconf and re-applies it on
+# reconfiguration; keep it in step.
+- name: Keep the locales package's default in step
   ansible.builtin.debconf:
     name: locales
     question: locales/default_environment_locale
     value: "{{ system_locale }}"
     vtype: select
-
-- name: Set default locale
-  ansible.builtin.copy:
-    dest: /etc/default/locale
-    content: |
-      LANG={{ system_locale }}
-      LC_ALL={{ system_locale }}
-    mode: '0644'
 
 - name: Update apt cache
   ansible.builtin.apt:
