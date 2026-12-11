@@ -1,0 +1,15 @@
+---
+# Install the GitHub CLI from GitHub's apt repository.
+tools_gh_enabled: true
+
+# sha256 of https://cli.github.com/packages/githubcli-archive-keyring.gpg, whose
+# current primary key is 2C61 0620 1985 B60E 6C7A C873 23F3 D4EA 7571 6059
+# (GitHub's published fingerprint). On a key rotation the download fails here
+# until the new fingerprint is verified and this is updated.
+tools_gh_apt_key_checksum: "sha256:6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+
+# System-wide git settings (/etc/gitconfig, applies to every user), e.g.:
+#   tools_git_system_config:
+#     init.defaultBranch: main
+#     pull.rebase: "false"
+tools_git_system_config: {}
