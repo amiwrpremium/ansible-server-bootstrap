@@ -1,0 +1,25 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Prometheus node_exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=node_exporter
+Group=node_exporter
+Type=simple
+ExecStart=/usr/local/bin/node_exporter \
+    --web.listen-address={{ node_exporter_listen_address }}{% for c in monitoring_node_exporter_collectors_enabled %} \
+    --collector.{{ c }}{% endfor %}{% for c in monitoring_node_exporter_collectors_disabled %} \
+    --no-collector.{{ c }}{% endfor %}{% for a in monitoring_node_exporter_extra_args %} \
+    {{ a }}{% endfor %}
+
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,116 @@
+---
+# Idempotent, self-healing swap file. Rebuilt (swapoff, recreate, mkswap,
+# swapon) when it is missing, has the wrong size, or carries no swap signature,
+# so an interrupted earlier run or a changed swap_size heals on the next run.
+
+- name: Inspect the swap file
+  ansible.builtin.stat:
+    path: "{{ base_swap_file }}"
+    get_checksum: false
+  register: base__swap_stat
+
+- name: Read the swap file's signature
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, TYPE, --output, value, "{{ base_swap_file }}"]
+  register: base__swap_blkid
+  changed_when: false
+  failed_when: base__swap_blkid.rc not in [0, 2]
+  check_mode: false
+  when: base__swap_stat.stat.exists
+
+- name: Read the active swap areas
+  ansible.builtin.slurp:
+    src: /proc/swaps
+  register: base__proc_swaps
+
+# Sizes are compared in bytes and passed to fallocate in bytes: "1G" means
+# 2^30 to both fallocate and human_to_bytes, but "1GB" would not.
+- name: Work out the wanted and current swap state
+  ansible.builtin.set_fact:
+    base__swap_bytes: "{{ swap_size | ansible.builtin.human_to_bytes }}"
+    base__swap_active: "{{ (base__proc_swaps.content | b64decode) is search('(?m)^' ~ (base_swap_file | regex_escape) ~ '\\s') }}"
+
+- name: Rebuild the swap file when missing, resized or unformatted
+  when:
+    - base_swap_enabled | bool
+    - >-
+      not base__swap_stat.stat.exists
+      or (base__swap_stat.stat.size | int) != (base__swap_bytes | int)
+      or (base__swap_blkid.stdout | default('') | trim) != 'swap'
+  block:
+    - name: Turn off the current swap file
+      ansible.builtin.command:
+        argv: [swapoff, "{{ base_swap_file }}"]
+      changed_when: true
+      when: base__swap_active | bool
+
+    - name: Remove the current swap file
+      ansible.builtin.file:
+        path: "{{ base_swap_file }}"
+        state: absent
+
+    # Created empty and root-only before it holds any data.
+    - name: Create an empty, root-only swap file
+      ansible.builtin.file:
+        path: "{{ base_swap_file }}"
+        state: touch
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Allocate the swap file
+      ansible.builtin.command:
+        argv: [fallocate, --length, "{{ base__swap_bytes }}", "{{ base_swap_file }}"]
+      changed_when: true
+
+    - name: Format the swap file
+      ansible.builtin.command:
+        argv: [mkswap, "{{ base_swap_file }}"]
+      register: base__swap_mkswap
+      changed_when: true
+
+- name: Turn on the swap file
+  ansible.builtin.command:
+    argv: [swapon, "{{ base_swap_file }}"]
+  changed_when: true
+  when:
+    - base_swap_enabled | bool
+    - not (base__swap_active | bool) or base__swap_mkswap is changed
+
+- name: Remove the swap file when swap is disabled
+  when: not (base_swap_enabled | bool)
+  block:
+    - name: Turn off the swap file
+      ansible.builtin.command:
+        argv: [swapoff, "{{ base_swap_file }}"]
+      changed_when: true
+      when: base__swap_active | bool
+
+    - name: Delete the swap file
+      ansible.builtin.file:
+        path: "{{ base_swap_file }}"
+        state: absent
+
+- name: Persist the swap entry in /etc/fstab
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^{{ base_swap_file | regex_escape }}\s'
+    line: "{{ base_swap_file }} none swap sw 0 0"
+    state: "{{ 'present' if base_swap_enabled | bool else 'absent' }}"
+    backup: true
+
+# /etc/sysctl.conf is read late (as 99-sysctl.conf) and would override a
+# sysctl.d file, so the setting moves out of it entirely.
+- name: Drop vm.swappiness from /etc/sysctl.conf (now in sysctl.d)
+  ansible.builtin.lineinfile:
+    path: /etc/sysctl.conf
+    regexp: '^\s*vm\.swappiness\s*='
+    state: absent
+
+- name: Set swappiness
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "{{ swap_swappiness }}"
+    sysctl_file: /etc/sysctl.d/60-swappiness.conf
+    state: present
+    reload: true

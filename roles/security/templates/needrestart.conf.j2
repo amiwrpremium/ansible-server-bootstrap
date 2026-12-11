@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+#
+# Loaded after /etc/needrestart/needrestart.conf, so every line below *adds to*
+# the packaged defaults. Assign single keys; never replace a whole hash such as
+# %{$nrconf{override_rc}}, which would drop the upstream exclusions (dbus,
+# getty@, user@, display managers, ...).
+
+# Restart services automatically after package upgrades.
+$nrconf{restart} = 'a';
+
+# ...but never SSH: restarting it mid-upgrade drops the live admin session.
+$nrconf{override_rc}{qr(^ssh(d)?\.service$)} = 0;

@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: security
+  author: amiwrpremium
+  description: "Guarded SSH/UFW cutover, fail2ban, dev-sec SSH and OS hardening, updates, auditing"
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+        - resolute
+# Ordering between roles is the playbook's job; shared steps are reached with
+# import_role/include_role (e.g. ssh_access), not dependencies.
+dependencies: []

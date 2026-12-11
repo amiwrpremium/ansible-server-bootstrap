@@ -1,0 +1,18 @@
+---
+# Included by connect.yml only when the connection's user or port changes.
+# meta: reset_connection ignores `when`, hence a separate file.
+
+- name: Close the connection to the previous endpoint
+  ansible.builtin.meta: reset_connection
+
+- name: Point the connection at the admin user on the target port  # noqa: var-naming[no-role-prefix]
+  ansible.builtin.set_fact:
+    ansible_user: "{{ admin_user }}"
+    ansible_port: "{{ ssh_access_port | int }}"
+
+- name: Wait for a fresh login as the admin user
+  ansible.builtin.wait_for_connection:
+    delay: 2
+    # Gentle on `ufw limit`: each attempt is a new connection.
+    sleep: 10
+    timeout: "{{ ssh_access_wait_timeout }}"

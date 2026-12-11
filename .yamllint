@@ -1,6 +1,9 @@
 ---
 extends: default
 
+# Skip gitignored files (local group_vars/all.yml, inventory/hosts.yml, .venv, .ansible).
+ignore-from-file: .gitignore
+
 rules:
   line-length:
     max: 160
@@ -11,6 +14,12 @@ rules:
     check-keys: false
   comments:
     min-spaces-from-content: 1
+    # cloud-init user-data must start with the literal `#cloud-config` line.
+    ignore: |
+      tests/e2e/cloud-init/
+  document-start:
+    ignore: |
+      tests/e2e/cloud-init/
   comments-indentation: disable
   braces:
     min-spaces-inside: 0
