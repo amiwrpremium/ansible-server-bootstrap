@@ -32,10 +32,12 @@
          or monitoring__node_exporter_checksums[node_exporter_version | string][monitoring__arch] | default('')
          or ('sha256:' ~ monitoring__base ~ '/sha256sums.txt') }}
     # "node_exporter, version 1.11.1 (branch: ...)": installed and wanted match?
+    # Single backslash: inside a folded block nothing unescapes it before the
+    # regex engine sees it ('\\b' here would mean a literal backslash).
     monitoring__up_to_date: >-
       {{ monitoring__installed.rc == 0
          and ((monitoring__installed.stdout ~ monitoring__installed.stderr)
-              is search('version ' ~ (node_exporter_version | string | regex_escape) ~ '\\b')) }}
+              is search('version ' ~ (node_exporter_version | string | regex_escape) ~ '\b')) }}
 
 # Runs on a fresh server and whenever node_exporter_version changes.
 - name: Install node_exporter
