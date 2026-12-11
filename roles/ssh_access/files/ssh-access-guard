@@ -1,0 +1,91 @@
+#!/bin/sh
+# Lockout guard for SSH/firewall changes made by ansible-server-bootstrap.
+#
+#   ssh-access-guard arm <seconds> <fallback-port>
+#       Snapshot the live sshd_config and start a transient systemd timer. Unless
+#       the run disarms it first, the timer fires `revert`.
+#   ssh-access-guard disarm
+#       Stop the timer (exit 3 if it is not armed, e.g. because it already fired).
+#       If sshd_config changed while armed, keep the snapshot as the rollback point
+#       used by rollback.yml and print "prev-updated".
+#   ssh-access-guard revert
+#       Restore the snapshot (only if `sshd -t` accepts it), reopen the fallback
+#       port in UFW and restart sshd. Runs on the server, so it works however the
+#       control machine lost its connection.
+#
+# Logs to the journal: journalctl -t ssh-access-guard
+set -u
+
+UNIT=ssh-access-guard
+STATE_DIR=/var/lib/ansible-server-bootstrap
+SNAPSHOT="$STATE_DIR/sshd_config.guard"
+PREV="$STATE_DIR/sshd_config.prev"
+PORT_FILE="$STATE_DIR/guard-fallback-port"
+SELF=/usr/local/sbin/ssh-access-guard
+
+log() {
+  logger -t ssh-access-guard -- "$*" 2>/dev/null || true
+  printf '%s\n' "$*"
+}
+
+usage() {
+  echo "usage: $0 arm <seconds> <fallback-port> | disarm | revert" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  arm)
+    [ $# -eq 3 ] || usage
+    seconds=$2
+    port=$3
+    # A guard left armed by an interrupted earlier run is replaced, not stacked.
+    systemctl stop "$UNIT.timer" >/dev/null 2>&1 || true
+    systemctl reset-failed "$UNIT.service" >/dev/null 2>&1 || true
+    install -d -m 0700 "$STATE_DIR"
+    install -m 0600 /etc/ssh/sshd_config "$SNAPSHOT"
+    printf '%s\n' "$port" > "$PORT_FILE"
+    systemd-run --quiet --collect --unit="$UNIT" \
+      --on-active="${seconds}s" --timer-property=AccuracySec=1s \
+      "$SELF" revert || exit 1
+    log "armed: sshd_config is restored and port $port reopened in ${seconds}s unless disarmed"
+    ;;
+
+  disarm)
+    if ! systemctl is-active --quiet "$UNIT.timer"; then
+      log "disarm failed: the guard is not armed (it may already have fired and reverted SSH)"
+      exit 3
+    fi
+    systemctl stop "$UNIT.timer"
+    if ! cmp -s "$SNAPSHOT" /etc/ssh/sshd_config; then
+      install -m 0600 "$SNAPSHOT" "$PREV"
+      log "disarmed; previous sshd_config kept as rollback point $PREV"
+      echo "prev-updated"
+    else
+      log "disarmed; sshd_config unchanged"
+    fi
+    ;;
+
+  revert)
+    port=$(cat "$PORT_FILE" 2>/dev/null || echo 22)
+    log "firing: the run did not confirm SSH access in time; restoring the previous sshd_config and reopening port $port"
+    if /usr/sbin/sshd -t -f "$SNAPSHOT"; then
+      install -m 0600 "$SNAPSHOT" /etc/ssh/sshd_config
+    else
+      log "snapshot rejected by sshd -t; keeping the current sshd_config"
+    fi
+    if command -v ufw >/dev/null 2>&1; then
+      ufw allow "$port/tcp" || log "could not open port $port in UFW"
+    fi
+    if ! systemctl restart ssh.service; then
+      log "ssh.service failed to restart; falling back to socket activation"
+      systemctl unmask ssh.socket || true
+      systemctl restart ssh.socket || true
+    fi
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/guard-fired"
+    log "reverted"
+    ;;
+
+  *)
+    usage
+    ;;
+esac
