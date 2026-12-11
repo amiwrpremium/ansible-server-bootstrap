@@ -121,7 +121,8 @@ for want in 'port 2222' 'permitrootlogin no' 'passwordauthentication no' 'kbdint
 done
 
 log "port 22 is closed"
-[ -z "$(admin_ssh "ss -Htln 'sport = :22'")" ] || die "something still listens on port 22 in the guest"
+listeners=$(admin_ssh "ss -Htln 'sport = :22'") || die "could not list the guest's listening sockets"
+[ -z "$listeners" ] || die "something still listens on port 22 in the guest: $listeners"
 [ "$(ssh_banner 2022)" != "SSH-" ] || die "port 22 still answers with an SSH banner"
 
 log "the lockout guard is disarmed"
@@ -138,6 +139,7 @@ done
 
 log "reboot survival"
 admin_ssh 'sudo systemctl reboot' || true
+admin_ssh_close
 sleep 15
 wait_banner 2222 "$BOOT_TRIES" || die "SSH did not come back on 2222 after a reboot"
 admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw status | grep -q "Status: active"' \
@@ -154,7 +156,7 @@ assert_idempotent "$DIAG/run2.log"
 # --- Negatives last: failed logins feed fail2ban ---------------------------------
 log "root login is refused even with an authorized key"
 admin_ssh 'sudo install -d -m 700 /root/.ssh && sudo cp ~/.ssh/authorized_keys /root/.ssh/authorized_keys'
-mapfile -t opts < <(ssh_opts)
+mapfile -t opts < <(fresh_opts)
 if ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$WORK/id_ed25519" -p 2222 root@127.0.0.1 true 2>/dev/null; then
   die "root logged in over SSH"
 fi

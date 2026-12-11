@@ -30,22 +30,36 @@ wait_banner() { # wait_banner <port> [tries]
 # ssh options shared by every direct (non-Ansible) login in the test.
 ssh_opts() {
   printf '%s\n' -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new \
-    -o "UserKnownHostsFile=$WORK/known_hosts" -o ControlMaster=no -o ControlPath=none -o LogLevel=ERROR
+    -o "UserKnownHostsFile=$WORK/known_hosts" -o LogLevel=ERROR
 }
 
-# Run a command as the admin user over a fresh key-only login.
+# A login that must be fresh (no connection reuse): negative tests, root.
+fresh_opts() {
+  ssh_opts
+  printf '%s\n' -o ControlMaster=no -o ControlPath=none
+}
+
+# Run a command as the admin user (key-only). The test's own checks share one
+# multiplexed connection: every new connection from the same source counts
+# against the server's `ufw limit` (6 per 30 s), exactly as for a real user.
 admin_ssh() { # admin_ssh <command...>
   local opts
   mapfile -t opts < <(ssh_opts)
-  ssh "${opts[@]}" -o PreferredAuthentications=publickey -o IdentitiesOnly=yes \
+  ssh "${opts[@]}" -o ControlMaster=auto -o "ControlPath=$WORK/cm-admin" -o ControlPersist=120 \
+    -o PreferredAuthentications=publickey -o IdentitiesOnly=yes \
     -i "$WORK/id_ed25519" -p 2222 "$ADMIN_USER@127.0.0.1" "$@"
+}
+
+# Close the shared admin connection (before a reboot drops it).
+admin_ssh_close() {
+  ssh -o "ControlPath=$WORK/cm-admin" -O exit -p 2222 "$ADMIN_USER@127.0.0.1" >/dev/null 2>&1 || true
 }
 
 # Run a command as root over the provider's password login (before bootstrap).
 root_password_ssh() { # root_password_ssh <port> <command...>
   local port=$1 opts
   shift
-  mapfile -t opts < <(ssh_opts)
+  mapfile -t opts < <(fresh_opts)
   sshpass -f "$WORK/root.pw" ssh "${opts[@]/BatchMode=yes/BatchMode=no}" \
     -o PreferredAuthentications=password -o PubkeyAuthentication=no \
     -p "$port" root@127.0.0.1 "$@"
