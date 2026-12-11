@@ -75,6 +75,10 @@
         groups: sudo
         append: true
         create_home: true
+        # Never expire: after hardening, login.defs ages new accounts (60 days) and
+        # pam_unix enforces it even for key-only users, breaking their logins.
+        password_expire_max: -1
+        expires: -1
         state: present
 
     - name: Add SSH key for user

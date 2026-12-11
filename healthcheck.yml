@@ -28,17 +28,112 @@
         fail_msg: "sshd not listening on port {{ ssh_port }}"
       tags: [ssh]
 
-    - name: Read root authorized_keys
+    - name: Assert nothing is left listening on port 22
+      ansible.builtin.assert:
+        that: not (hc_listening.stdout is search(':22\\s'))
+        fail_msg: "Something still listens on port 22 although ssh_port is {{ ssh_port }}"
+      when: ssh_port | int != 22
+      tags: [ssh]
+
+    # Effective configuration as sshd evaluates it for an admin login (Match
+    # blocks and drop-ins included), not just what the file says.
+    - name: Read effective sshd settings for an admin login
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/sshd
+          - -T
+          - -C
+          - "user={{ admin_user }},host=healthcheck,addr=127.0.0.1,lport={{ ssh_port }}"
+      register: hc_sshd
+      changed_when: false
+      check_mode: false
+      tags: [ssh]
+
+    - name: Assert the SSH access policy
+      ansible.builtin.assert:
+        that:
+          - hc_sshd.stdout is search('(?m)^port ' ~ ssh_port ~ '$')
+          - hc_sshd.stdout is search('(?m)^permitrootlogin ' ~ (security_permit_root_login | default('no')) ~ '$')
+          - hc_sshd.stdout is search('(?m)^passwordauthentication no$')
+          - hc_sshd.stdout is search('(?m)^kbdinteractiveauthentication no$')
+          - hc_sshd.stdout is search('(?m)^pubkeyauthentication yes$')
+        fail_msg: |-
+          sshd's effective settings differ from the hardened policy:
+          {{ hc_sshd.stdout_lines | select('match', hc_policy_keys) | join('\n') }}
+      vars:
+        hc_policy_keys: '^(port|permitrootlogin|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication) '
+      tags: [ssh]
+
+    - name: Assert every allowed group is in AllowGroups
+      ansible.builtin.assert:
+        that: hc_sshd.stdout is search('(?m)^allowgroups (\\S+ )*' ~ item ~ '( |$)')
+        fail_msg: "Group '{{ item }}' is missing from sshd AllowGroups"
+      loop: "{{ ssh_allow_groups | default([]) }}"
+      tags: [ssh]
+
+    - name: Look up the admin user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ admin_user }}"
+      tags: [ssh]
+
+    - name: Read the admin user's authorized_keys
       ansible.builtin.slurp:
-        src: /root/.ssh/authorized_keys
+        src: "{{ ansible_facts.getent_passwd[admin_user][4] }}/.ssh/authorized_keys"
       register: hc_authorized_keys
       tags: [ssh]
 
     - name: Assert every configured key is authorized
       ansible.builtin.assert:
         that: item in (hc_authorized_keys.content | b64decode)
-        fail_msg: "Missing authorized key: {{ item[:40] }}..."
+        fail_msg: "Missing authorized key for {{ admin_user }}: {{ item[:40] }}..."
       loop: "{{ ssh_public_keys }}"
+      tags: [ssh]
+
+    - name: Run sudo as the admin user without a password
+      ansible.builtin.command: sudo -n true
+      become: false
+      changed_when: false
+      register: hc_sudo
+      failed_when: false
+      tags: [ssh]
+
+    - name: Assert passwordless sudo works for the admin user
+      ansible.builtin.assert:
+        that: hc_sudo.rc == 0
+        fail_msg: "sudo -n failed for {{ ansible_user }}: {{ hc_sudo.stderr | default('') }}"
+      tags: [ssh]
+
+    - name: Read the admin user's password and account expiry
+      ansible.builtin.command:
+        argv: [chage, -l, "{{ admin_user }}"]
+      register: hc_chage
+      changed_when: false
+      check_mode: false
+      environment:
+        LC_ALL: C
+      tags: [ssh]
+
+    - name: Assert the admin user can never expire
+      ansible.builtin.assert:
+        that:
+          - hc_chage.stdout is search('(?m)^Password expires\\s*:\\s*never$')
+          - hc_chage.stdout is search('(?m)^Account expires\\s*:\\s*never$')
+        fail_msg: "{{ admin_user }} has an expiry; key logins and sudo will break when it is reached:\n{{ hc_chage.stdout }}"
+      tags: [ssh]
+
+    - name: Read root's password status
+      ansible.builtin.command:
+        argv: [passwd, -S, root]
+      register: hc_root_passwd
+      changed_when: false
+      check_mode: false
+      tags: [ssh]
+
+    - name: Assert root's password is locked
+      ansible.builtin.assert:
+        that: (hc_root_passwd.stdout.split() | default(['', ''], true))[1] == 'L'
+        fail_msg: "root's password is not locked: {{ hc_root_passwd.stdout }}"
       tags: [ssh]
 
     # UFW
@@ -49,10 +144,13 @@
       changed_when: false
       tags: [firewall]
 
-    - name: Assert UFW is active
+    - name: Assert UFW is active, denies by default and admits SSH
       ansible.builtin.assert:
-        that: "'Status: active' in hc_ufw.stdout"
-        fail_msg: "UFW is not active"
+        that:
+          - "'Status: active' in hc_ufw.stdout"
+          - hc_ufw.stdout is search('Default:\\s*deny \\(incoming\\)')
+          - hc_ufw.stdout is search('(?m)^' ~ ssh_port ~ '/tcp\\s+(LIMIT|ALLOW) IN')
+        fail_msg: "UFW is not active, does not deny incoming by default, or has no rule for {{ ssh_port }}/tcp:\n{{ hc_ufw.stdout }}"
       tags: [firewall]
 
     # Fail2ban
@@ -109,10 +207,18 @@
       register: hc_cc
       tags: [kernel]
 
-    - name: Assert TCP BBR is active
+    - name: Read available TCP congestion control algorithms
+      ansible.builtin.slurp:
+        src: /proc/sys/net/ipv4/tcp_available_congestion_control
+      register: hc_cc_available
+      tags: [kernel]
+
+    # The security role only enables BBR where the kernel offers it.
+    - name: Assert TCP BBR is active where the kernel supports it
       ansible.builtin.assert:
         that: (hc_cc.content | b64decode | trim) == 'bbr'
         fail_msg: "TCP congestion control is not bbr"
+      when: "'bbr' in (hc_cc_available.content | b64decode)"
       tags: [kernel]
 
     # Docker (only if installed)

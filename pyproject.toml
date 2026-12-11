@@ -1,0 +1,29 @@
+# Toolchain manifest only: this repository is not a Python package and releases are git tags.
+# `make setup` creates .venv from uv.lock so local runs and CI use the exact same tool versions.
+[project]
+name = "ansible-server-bootstrap"
+version = "0.0.0"
+requires-python = "==3.13.*"
+dependencies = [
+  # Minor bumps (2.22, ...) are deliberate PRs; patch releases flow in through Dependabot.
+  "ansible-core>=2.21,<2.22",
+]
+
+[dependency-groups]
+lint = [
+  "ansible-lint>=26.11",
+  "yamllint>=1.38",
+  "actionlint-py>=1.7.12",
+  "shellcheck-py>=0.11",
+  "zizmor>=1.33",
+]
+test = [
+  "molecule>=26.12",
+]
+release = [
+  "git-cliff>=2.14",
+]
+
+[tool.uv]
+package = false
+default-groups = ["lint", "test", "release"]

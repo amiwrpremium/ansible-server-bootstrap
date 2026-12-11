@@ -1,12 +1,12 @@
 # ansible-server-bootstrap
 
-[![Lint](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml)
+[![CI](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml)
 [![Release](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/b06f39bab2b6443192dc03fde0ca53cc)](https://app.codacy.com/gh/amiwrpremium/ansible-server-bootstrap/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
 [![Latest Release](https://img.shields.io/github/v/release/amiwrpremium/ansible-server-bootstrap)](https://github.com/amiwrpremium/ansible-server-bootstrap/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04+-orange.svg)](https://ubuntu.com/)
-[![Ansible](https://img.shields.io/badge/Ansible-2.17+-red.svg)](https://docs.ansible.com/)
+[![ansible-core](https://img.shields.io/badge/ansible--core-2.21-red.svg)](https://docs.ansible.com/)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://conventionalcommits.org)
 [![Keep a Changelog](https://img.shields.io/badge/Changelog-Keep%20a%20Changelog-blueviolet)](https://keepachangelog.com/en/1.1.0/)
 [![Hardened with Lynis](https://img.shields.io/badge/Hardened%20with-Lynis-blue)](https://cisofy.com/lynis/)
@@ -16,8 +16,8 @@ Ansible playbook for provisioning and hardening a fresh Ubuntu 24.04+ VPS. One c
 ## TL;DR
 
 ```bash
-# Install dependencies
-make install
+# Install the pinned toolchain (needs uv)
+make setup
 
 # Copy and edit config files
 cp inventory/example.hosts.yml inventory/hosts.yml    # set your server IP
@@ -26,8 +26,11 @@ cp group_vars/example.all.yml group_vars/all.yml      # set your SSH public key
 # First run (fresh server, port 22, password auth)
 make bootstrap
 
-# All future runs (port 2222, key auth)
+# All future runs (admin user, port 2222, key auth)
 make run
+
+# Server bootstrapped by an older, root-based release? Once:
+make migrate
 
 # Run a single role
 make security
@@ -58,7 +61,7 @@ It operates on a key-only access model — user accounts are password-locked, su
 **It does not protect against:**
 
 - Targeted attacks by a capable adversary
-- Insider threats — anyone in `ssh_public_keys` has full root
+- Insider threats — anyone in `ssh_public_keys` has full root (via the admin user's passwordless sudo)
 - Physical access to the server (console, disk extraction, cold boot)
 - Supply-chain compromise (malicious Ansible collection, apt repo, or GitHub Action pinned here)
 - Zero-day exploits in installed services (SSH, Docker, node_exporter, etc.)
@@ -95,6 +98,11 @@ It operates on a key-only access model — user accounts are password-locked, su
 
 > **SSH and OS hardening are delegated to the [dev-sec hardening collection](https://github.com/dev-sec/ansible-collection-hardening)** (`ssh_hardening` + `os_hardening`) — battle-tested, CIS-informed, and maintained upstream. This adds **PAM `pwquality`** and **`auditd`** on top of what the role used to do. The role keeps ownership of everything below the SSH/kernel lines (UFW, fail2ban, BBR, unattended-upgrades, needrestart, Lynis, remote syslog) and the anti-lockout sequencing.
 
+- **Lockout-safe SSH cutover** (via the `ssh_access` helper role):
+  - The firewall admits the new SSH port *before* sshd moves to it
+  - An on-host guard (a transient systemd timer) restores the previous `sshd_config` and reopens the old port unless the run proves access on the new endpoint within 10 minutes, whatever happens to the control machine
+  - The connection follows sshd: after each change the play reconnects as `admin_user` on the new port and proves a fresh key-only login plus passwordless `sudo` (four gates: after the admin user exists, after sshd restarts, after UFW is enabled, at the end of the run)
+  - Root's password is locked only after access is proven
 - **SSH hardening** (via dev-sec `ssh_hardening`):
   - Moves SSH to port 2222 (configurable)
   - Key-only authentication, password auth disabled
@@ -103,8 +111,8 @@ It operates on a key-only access model — user accounts are password-locked, su
   - Login grace time: 30 seconds; max auth tries via `ssh_max_auth_tries` (default 3)
   - Client alive interval: 300 seconds (idle sessions dropped)
   - Serves an unauthorized-access warning banner
-  - Locks the root password (key-only access)
-  - Restricts SSH login to members of `sudo` or `root` groups via `AllowGroups`
+  - **Disables root SSH entirely** (`PermitRootLogin no`) — you log in as the non-root `admin_user`; the root password is also locked (break-glass via the provider console)
+  - Restricts SSH login to the `sudo` group (where the admin user lives) via `AllowGroups`
 - **UFW firewall**:
   - Default deny incoming, allow outgoing
   - Rate-limited SSH on the configured port (complements fail2ban)
@@ -155,24 +163,23 @@ It operates on a key-only access model — user accounts are password-locked, su
 
 ## Prerequisites
 
-- A fresh Ubuntu 24.04+ VPS with root SSH access
-- Ansible installed on your local machine
+- A fresh Ubuntu 24.04+ VPS with initial SSH access (root or a sudo user — whatever your provider gives)
+- [`uv`](https://docs.astral.sh/uv/) and `make` on your local machine (Ansible itself is installed for you)
 - An SSH key pair (ed25519 recommended)
 
-### Install Ansible
+### Install uv
 
-See the [official Ansible installation guide](https://docs.ansible.com/ansible/latest/installation_guide/) for full details.
+You don't install Ansible globally. `make setup` builds a project-local virtualenv (`.venv`, Python 3.13) from `uv.lock`, so you run exactly the `ansible-core`, `ansible-lint` and collection versions that CI tested. See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/) for other options.
 
 ```bash
 # macOS
-brew install ansible
+brew install uv
 
-# Ubuntu/Debian
-sudo apt install ansible
-
-# pip
-pip install ansible
+# Linux / macOS (official installer)
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
+
+Every `make` target runs its tools through `uv run --locked`. To use tools from your `PATH` instead, pass `RUN=` (e.g. `make lint RUN=`).
 
 ## Quick Start
 
@@ -183,13 +190,13 @@ git clone https://github.com/amiwrpremium/ansible-server-bootstrap.git
 cd ansible-server-bootstrap
 ```
 
-### Step 2: Install required Ansible collections
+### Step 2: Set up the toolchain
 
 ```bash
-make install
+make setup
 ```
 
-This installs `ansible.posix`, `community.general`, and `devsec.hardening` from Ansible Galaxy.
+This creates `.venv` from `uv.lock`, installs the exact collection versions pinned in `requirements.yml` (`ansible.posix`, `community.general`, `devsec.hardening` and their dependencies) into `.ansible/collections`, and enables the commit-message hook. Re-run it after pulling changes; it only reinstalls what changed. (`make install` still works as an alias.)
 
 ### Step 3: Copy the example config files
 
@@ -209,7 +216,7 @@ all:
   hosts:
     vps:
       ansible_host: "203.0.113.50"    # <-- your server IP
-      ansible_user: root
+      ansible_user: ubuntu
       ansible_ssh_private_key_file: ~/.ssh/id_ed25519
       ansible_port: 2222
 ```
@@ -238,9 +245,9 @@ If you don't have an SSH key yet:
 ssh-keygen -t ed25519 -C "your-email@example.com"
 ```
 
-### Step 6: Install sshpass (needed for first run only)
+### Step 6: Install sshpass (password bootstrap only)
 
-The bootstrap step uses `--ask-pass` which requires [`sshpass`](https://sourceforge.net/projects/sshpass/) to be installed on your local machine:
+If your provider gives you a **password** for the first login, `make bootstrap` uses `--ask-pass`, which requires [`sshpass`](https://sourceforge.net/projects/sshpass/) on your local machine (not needed if the provider installed your key):
 
 ```bash
 # macOS
@@ -258,15 +265,37 @@ The first time you run the playbook, your server is still on the default SSH por
 make bootstrap
 ```
 
-This runs the playbook with `--ask-pass` on port 22. It will:
+This connects as the provider's initial user (root by default) with `--ask-pass` on port 22. It will:
 
-- Prompt you for the root password
-- Configure everything including changing SSH to port 2222
-- After this, password auth is disabled and SSH moves to port 2222
+- Run preflight checks on your machine (config, keys, connection variables) before touching the server
+- Prompt you for the initial user's password
+- Create (or adopt) the non-root `admin_user` (default `ubuntu`) with your key + passwordless sudo, then **switch the connection to it**
+- Configure everything, move SSH to port 2222 inside the lockout guard, disable password auth, and **disable root SSH**
+- Follow sshd to `admin_user@2222` and prove access before locking root's password
+
+Variants:
+
+```bash
+make bootstrap ASK_PASS=                                   # provider installed your key for root
+make bootstrap BOOTSTRAP_USER=ubuntu ASK_PASS= BECOME=--ask-become-pass   # cloud image: sudo user, key login
+make bootstrap BOOTSTRAP_PORT=2200                         # provider's sshd is not on 22
+```
+
+> **Never pass `-e ansible_user=...` or `-e ansible_port=...`.** Extra vars outrank everything, so the play could not follow sshd to its new port and user and would lose the server mid-run. Preflight refuses them; `make bootstrap` passes `bootstrap_user`/`bootstrap_port` instead.
+
+### Upgrading a server bootstrapped by an older release
+
+Releases before the admin-user model logged in as `root` on `ssh_port` with your key. Set `admin_user` in `group_vars/all.yml`, set `ansible_user: <admin_user>` in `inventory/hosts.yml`, then run once:
+
+```bash
+make migrate
+```
+
+This starts as `root` on the inventory port, creates the admin user, switches to it, and only then disables root SSH. `make run` and `make security` refuse an inventory that still says `ansible_user: root`.
 
 ### Step 8: Subsequent runs
 
-For all future runs (the server is now on port 2222 with key auth):
+For all future runs (the server is now on port 2222, key auth, as `admin_user`):
 
 ```bash
 make run
@@ -275,7 +304,7 @@ make run
 ### Step 9: Verify connectivity
 
 ```bash
-ssh -p 2222 root@YOUR_SERVER_IP
+ssh -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 ## Post-Bootstrap Verification
@@ -295,7 +324,7 @@ All asserts should pass. If any fail, fix the flagged issue before relying on th
 From your workstation:
 
 ```bash
-ssh -p 2222 root@YOUR_SERVER_IP
+ssh -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 Should log you in without prompting for a password.
@@ -303,7 +332,7 @@ Should log you in without prompting for a password.
 ### 3. Confirm password auth is actually disabled
 
 ```bash
-ssh -o PasswordAuthentication=yes -o PreferredAuthentications=password -p 2222 root@YOUR_SERVER_IP
+ssh -o PasswordAuthentication=yes -o PreferredAuthentications=password -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 Should reject with `Permission denied (publickey)`. If it prompts for a password, `PasswordAuthentication no` didn't take — stop and fix before relying on the server.
@@ -346,6 +375,8 @@ Lynis prints a Hardening index. Save the number — future runs let you trend it
 
 ## Creating Additional Users
 
+The primary admin user (`admin_user`, default `ubuntu`) is created automatically during bootstrap. Use `create-user.yml` to add *more* sudo users later.
+
 The `create-user.yml` playbook creates a new sudo user with SSH key authentication and passwordless sudo.
 
 ### Interactive mode (prompts for input)
@@ -384,7 +415,7 @@ ssh -p 2222 deploy@YOUR_SERVER_IP
 
 ## Managing Admin Keys
 
-Root access is controlled by `ssh_public_keys` in `group_vars/all.yml`. Each key is a separate admin.
+SSH access (as `admin_user`, with passwordless sudo) is controlled by `ssh_public_keys` in `group_vars/all.yml`. Each key is a separate admin. The key Ansible itself logs in with (`ansible_ssh_private_key_file`) must stay in the list: preflight refuses a run that would revoke it.
 
 ### Add an admin
 
@@ -400,7 +431,7 @@ make run
 
 ### Revoke an admin
 
-Remove the line, then rerun. The playbook will remove the key from `/root/.ssh/authorized_keys`:
+Remove the line, then rerun. The playbook will remove the key from the admin user's `~/.ssh/authorized_keys`:
 
 ```yaml
 ssh_public_keys:
@@ -426,13 +457,15 @@ In that mode, the playbook only adds keys; it never removes them. You'll have to
 
 ## Configuration Reference
 
-All variables are in `group_vars/all.yml`. Every variable has a sensible default.
+All variables are in `group_vars/all.yml` (start from `group_vars/example.all.yml`, which sets every one of them).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ssh_port` | `2222` | SSH listen port |
-| `ssh_public_keys` | `["CHANGE_ME"]` | List of SSH public keys authorized for root (required, at least one) |
-| `ssh_authorized_keys_exclusive` | `true` | When `true`, any keys in root's `authorized_keys` not in `ssh_public_keys` are removed on each run. Set `false` to preserve ad-hoc keys. |
+| `admin_user` | `ubuntu` | Non-root sudo user you log in as after bootstrap (created or adopted; root SSH is then disabled) |
+| `admin_user_shell` | `/bin/bash` | Login shell for the admin user |
+| `ssh_public_keys` | `["CHANGE_ME"]` | List of SSH public keys authorized for the admin user (required, at least one) |
+| `ssh_authorized_keys_exclusive` | `true` | When `true`, any keys in the admin user's `authorized_keys` not in `ssh_public_keys` are removed on each run. Set `false` to preserve ad-hoc keys. |
 | `hostname` | `server` | Server hostname |
 | `timezone` | `UTC` | Server timezone |
 | `system_locale` | `en_US.UTF-8` | System locale |
@@ -440,9 +473,11 @@ All variables are in `group_vars/all.yml`. Every variable has a sensible default
 | `swap_size` | `1G` | Swap file size |
 | `swap_swappiness` | `10` | Swap aggressiveness (0-100, lower = less swap) |
 | `ssh_max_auth_tries` | `3` | Max SSH authentication attempts |
-| `ssh_allow_groups` | `["sudo", "root"]` | Groups allowed to SSH in. Empty list disables the restriction. |
+| `ssh_allow_groups` | `["sudo", "root"]` | Groups allowed to SSH in. Must include `sudo` (the admin user's group); empty list disables the restriction. |
+| `security_permit_root_login` | `"no"` | sshd `PermitRootLogin`. Keep `no`; `prohibit-password` re-enables root key logins. |
+| `ssh_access_guard_timeout` | `600` | Seconds the on-host lockout guard waits for the run to prove access before restoring the previous `sshd_config` |
 | `ufw_allow_ports` | `[]` | Additional UFW allow rules. List of `{port, proto}` dicts; `proto` defaults to `tcp`. |
-| `ufw_ssh_allow_from` | `[]` | Trusted source IPs/CIDRs allowed to reach SSH without rate limiting (e.g. control machine, office). Bypasses the `ufw limit` rule. |
+| `ufw_ssh_allow_from` | `[]` | Trusted source IPs/CIDRs allowed to reach SSH without rate limiting (e.g. control machine, office). Bypasses the `ufw limit` rule and is never banned by fail2ban. |
 | `fail2ban_bantime` | `3600` | Ban duration in seconds (1 hour) |
 | `fail2ban_findtime` | `600` | Time window for counting failures (10 min) |
 | `fail2ban_maxretry` | `3` | Max failures before ban |
@@ -466,15 +501,19 @@ All variables are in `group_vars/all.yml`. Every variable has a sensible default
 You can override any variable without editing files:
 
 ```bash
-ansible-playbook playbook.yml -e "hostname=web-prod" -e "swap_size=2G" -e "ssh_port=2200"
+uv run ansible-playbook playbook.yml -e "hostname=web-prod" -e "swap_size=2G" -e "ssh_port=2200"
 ```
+
+Changing `ssh_port` this way is safe: the firewall opens the new port first, the play follows sshd there, the old port's rules are removed, and the run reminds you to update `ansible_port` in the inventory. Do not override `ansible_user`/`ansible_port` with `-e` (see Step 7).
 
 ## Available Make Commands
 
 | Command | Description |
 |---------|-------------|
-| `make install` | Install required Ansible Galaxy collections |
-| `make bootstrap` | First run: connects on port 22 with password auth |
+| `make setup` | Create the pinned venv, install pinned collections, enable the commit hook (`make install` is an alias) |
+| `make bootstrap` | First run: connects as `BOOTSTRAP_USER` (root) on `BOOTSTRAP_PORT` (22) with password auth |
+| `make migrate` | One-time move of a root-model server (older release) to the admin-user model |
+| `make forget-host HOST=<ip>` | Forget a rebuilt server's old host keys (ports 22 and 2222) |
 | `make run` | Run the full playbook (all roles) |
 | `make base` | Run only the base role |
 | `make security` | Run only the security role |
@@ -482,9 +521,9 @@ ansible-playbook playbook.yml -e "hostname=web-prod" -e "swap_size=2G" -e "ssh_p
 | `make tools` | Run only the tools role |
 | `make monitoring` | Run only the monitoring role |
 | `make dry-run` | Preview changes without applying (check mode with diff) |
-| `make syntax` | Check playbook syntax |
-| `make lint` | Run ansible-lint on all playbooks |
-| `make check` | Run syntax check, lint, and dry-run |
+| `make syntax` | Syntax-check all four playbooks |
+| `make lint` | yamllint, ansible-lint, syntax checks and shellcheck (what CI runs) |
+| `make check` | `make lint` plus the preflight test matrix (needs no server; use `make dry-run` to preview against a host) |
 | `make ping` | Test connectivity to all hosts |
 | `make create-user` | Create a new sudo user (interactive) |
 | `make changelog` | Generate CHANGELOG.md from commit history |
@@ -498,11 +537,13 @@ The security role is further tagged so you can run just one subsystem without to
 
 | Tag | Scope |
 |-----|-------|
-| `ssh` | SSH daemon config, authorized key, banner, root password lock |
-| `firewall` | UFW install, policies, rate-limit rule, enable |
+| `ssh` | SSH port firewall rules, banner, lockout guard, dev-sec sshd hardening, reconnect checks, root password lock |
+| `firewall` | UFW install, rules, policies, enable, inside the lockout guard |
 | `fail2ban` | fail2ban install, jail config, service enable |
-| `kernel` | sysctl hardening, TCP BBR, `/dev/shm`, module blacklist |
+| `kernel` | dev-sec OS hardening (sysctls, `/dev/shm`, module blacklist, PAM, auditd), TCP BBR |
 | `updates` | unattended-upgrades, needrestart |
+| `audit` | Lynis install and profile |
+| `syslog` | rsyslog and remote forwarding |
 | `reboot` | Detect and warn if a reboot is pending |
 
 Usage:
@@ -512,17 +553,19 @@ ansible-playbook playbook.yml --tags ssh
 ansible-playbook playbook.yml --tags kernel
 ```
 
-`--tags security` still runs the entire security role (every task carries both the role tag and its subsystem tag). Use `ansible-playbook playbook.yml --list-tags` to see all available tags.
+`--tags security` still runs the entire security role. Whatever tags you pass, the preflight checks and the `admin_user` role (which creates the admin login and switches the connection to it) always run, so no tag combination can disable root before the admin user exists. Use `uv run ansible-playbook playbook.yml --list-tags` to see all available tags.
 
 ## Health Check
 
 `make healthcheck` runs `healthcheck.yml`, a read-only playbook that verifies a bootstrapped server is still in the expected state. It asserts:
 
-- sshd is running and listening on the configured port
-- Every key in `ssh_public_keys` is present in root's `authorized_keys`
-- UFW is active, fail2ban is running
+- sshd is running, listening on the configured port, and nothing is left on port 22
+- sshd's *effective* settings for an admin login (`sshd -T`): port, `PermitRootLogin`, no password or keyboard-interactive auth, public keys on, every `ssh_allow_groups` entry in `AllowGroups`
+- Every key in `ssh_public_keys` is in the admin user's `authorized_keys`, and passwordless `sudo` works
+- The admin user's password and account never expire, and root's password is locked
+- UFW is active, denies incoming by default and has a rule for the SSH port; fail2ban is running
 - A time-sync service is running (chrony or systemd-timesyncd)
-- Swap is active, ASLR is fully enabled, TCP BBR is the active congestion control
+- Swap is active, ASLR is fully enabled, TCP BBR is active (where the kernel offers it)
 - Docker and node_exporter are running (if installed)
 - Warns if a reboot is pending
 
@@ -552,7 +595,7 @@ Empty `remote_syslog_host` disables the feature; the playbook removes the config
 sudo nc -l 514
 
 # on the target — any sudo command or SSH login fires auth events
-ssh -p 2222 root@TARGET_IP 'true'
+ssh -p 2222 ubuntu@TARGET_IP 'true'
 ```
 
 **Limitations:**
@@ -590,14 +633,16 @@ Find the exact test ID for any finding by checking `/var/log/lynis.log` after a 
 
 ## Rollback
 
-`make rollback` restores the most recent `backup: true` artifact for each of these files, and restarts the affected services:
+`make rollback` restores the previous version of each of these files, and restarts the affected services:
 
-| File | Tag | Service restarted |
-|------|-----|-------------------|
-| `/etc/ssh/sshd_config` | `ssh` | `ssh` |
-| `/etc/fail2ban/jail.local` | `fail2ban` | `fail2ban` |
-| `/etc/docker/daemon.json` | `docker` | `docker` |
-| `/etc/fstab` | `base` | (none — takes effect on next mount/boot) |
+| File | Tag | Restored from | Service restarted |
+|------|-----|---------------|-------------------|
+| `/etc/ssh/sshd_config` | `ssh` | `/var/lib/ansible-server-bootstrap/sshd_config.prev` | `ssh` |
+| `/etc/fail2ban/jail.local` | `fail2ban` | latest `jail.local.*~` | `fail2ban` |
+| `/etc/docker/daemon.json` | `docker` | latest `daemon.json.*~` | `docker` |
+| `/etc/fstab` | `base` | latest `fstab.*~` | (none — takes effect on next mount/boot) |
+
+**SSH is rolled back like any other SSH change: inside the lockout guard.** The rollback point is the `sshd_config` a run last replaced (the guard keeps it when it is disarmed). Before restoring it, the playbook checks with `sshd -T` that the admin user could log in with it, opens its port in UFW, arms the guard, restores and restarts sshd, then reconnects and proves access. Older `/etc/ssh/sshd_config.*~` backups predate the dev-sec hardening and are deliberately ignored: restoring one can put sshd on a port the firewall blocks.
 
 Each restore is validated where possible (`sshd -t` on sshd_config). Scope to a single file via tags:
 
@@ -611,7 +656,8 @@ If no backup exists (e.g., the file has never been changed by the playbook), the
 
 - Restores the *most recent* backup only. If that backup is also broken, you'll need to pick an older one manually (they're next to the original with `.NNNN.TIMESTAMP~` suffix).
 - fstab rollback doesn't run `mount -a` — run it manually if you need the changes to take effect immediately.
-- The rollback runs over SSH, so if SSH itself is broken you'll need to connect via your VPS provider's web console and run it from the target or copy the backup file back by hand.
+- The rollback runs over SSH, so if SSH itself is broken you'll need to connect via your VPS provider's web console (see **Lockout Recovery**).
+- After an SSH rollback, the next `make run` applies `group_vars` (and `ssh_port`) again.
 
 ## Node Exporter
 
@@ -620,7 +666,7 @@ Node exporter listens on `127.0.0.1:9100` by default (not exposed to the interne
 ### Via SSH tunnel
 
 ```bash
-ssh -L 9100:localhost:9100 -p 2222 root@YOUR_SERVER_IP
+ssh -L 9100:localhost:9100 -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 Then open <http://localhost:9100/metrics> in your browser.
@@ -638,12 +684,12 @@ all:
   hosts:
     web-1:
       ansible_host: "203.0.113.50"
-      ansible_user: root
+      ansible_user: ubuntu
       ansible_ssh_private_key_file: ~/.ssh/id_ed25519
       ansible_port: 2222
     web-2:
       ansible_host: "203.0.113.51"
-      ansible_user: root
+      ansible_user: ubuntu
       ansible_ssh_private_key_file: ~/.ssh/id_ed25519
       ansible_port: 2222
 ```
@@ -669,14 +715,14 @@ all:
       hosts:
         web-1:
           ansible_host: "203.0.113.50"
-          ansible_user: root
+          ansible_user: ubuntu
           ansible_ssh_private_key_file: ~/.ssh/id_ed25519
           ansible_port: 2222
     db:
       hosts:
         db-1:
           ansible_host: "203.0.113.51"
-          ansible_user: root
+          ansible_user: ubuntu
           ansible_ssh_private_key_file: ~/.ssh/id_ed25519
           ansible_port: 2222
 ```
@@ -718,25 +764,36 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
 ```
 .
 ├── ansible.cfg                 # Ansible configuration
-├── playbook.yml                # Main playbook (runs all roles)
+├── playbook.yml                # Main playbook (preflight, then all roles)
+├── preflight.yml               # Control-machine checks + starting endpoint (imported by playbook/rollback)
 ├── create-user.yml             # Standalone playbook to create sudo users
+├── healthcheck.yml             # Read-only drift check (make healthcheck)
+├── rollback.yml                # Restore previous configs (make rollback)
 ├── Makefile                    # Convenience commands
-├── requirements.yml            # Required Ansible Galaxy collections
+├── pyproject.toml              # Pinned Python toolchain (ansible-core, linters)
+├── uv.lock                     # Locked versions + hashes for the toolchain
+├── .python-version             # Python version for the venv (3.13)
+├── requirements.yml            # Exact-pinned Ansible Galaxy collections
 ├── cliff.toml                  # git-cliff changelog configuration
 ├── CHANGELOG.md                # Auto-generated changelog
 ├── CONTRIBUTING.md             # Contribution guidelines
 ├── LICENSE                     # MIT license
-├── .ansible-lint               # Linter configuration
+├── .ansible-lint               # ansible-lint configuration (production profile)
+├── .yamllint                   # yamllint configuration
 ├── .githooks/
 │   └── commit-msg              # Conventional commit validation hook
 ├── .github/
 │   ├── workflows/
-│   │   ├── lint.yml            # CI: runs ansible-lint on push/PR
+│   │   ├── ci.yml              # CI: `make lint` + the `required` aggregator check
+│   │   ├── pr-meta.yml         # CI: Conventional Commit PR title and commit subjects
 │   │   └── release.yml         # CI: create release on semver tags
+│   ├── dependabot.yml          # Weekly grouped updates: Actions + uv toolchain
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml      # Bug report template
 │   │   └── feature_request.yml # Feature request template
 │   └── pull_request_template.md
+├── tests/
+│   └── preflight.sh            # Preflight refusal matrix (make test-preflight)
 ├── inventory/
 │   ├── example.hosts.yml       # Example inventory (copy to hosts.yml)
 │   └── hosts.yml               # Your inventory (gitignored)
@@ -744,12 +801,18 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
 │   ├── example.all.yml         # Example variables (copy to all.yml)
 │   └── all.yml                 # Your variables (gitignored)
 └── roles/
+    ├── admin_user/
+    │   └── tasks/main.yml      # Create/adopt the admin user, key it, NOPASSWD sudo, switch to it
+    ├── ssh_access/             # Helper role (no main entry point)
+    │   ├── tasks/connect.yml   # Re-point the connection + prove key login and sudo
+    │   ├── tasks/guard_arm.yml / guard_disarm.yml
+    │   └── files/ssh-access-guard  # On-host auto-revert (transient systemd timer)
     ├── base/
     │   ├── tasks/main.yml      # System setup, packages, swap, locale, history
     │   └── handlers/main.yml   # Restart journald, reload systemd
     ├── security/
-    │   ├── tasks/main.yml      # SSH, UFW, fail2ban, kernel, BBR, upgrades
-    │   ├── handlers/main.yml   # Restart SSH, restart fail2ban
+    │   ├── tasks/main.yml      # Guarded SSH/UFW cutover, fail2ban, dev-sec OS hardening, BBR, upgrades
+    │   ├── handlers/main.yml   # Restart fail2ban, restart rsyslog
     │   └── templates/
     │       ├── jail.local.j2            # Fail2ban jail configuration
     │       ├── 50unattended-upgrades.j2 # Unattended upgrades configuration
@@ -811,7 +874,7 @@ ansible_host: "203.0.113.50"
 After `make bootstrap`, SSH moves to port 2222 and password auth is disabled. Connect with:
 
 ```bash
-ssh -p 2222 root@YOUR_SERVER_IP
+ssh -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 If you're locked out, see **Lockout Recovery** below for the full walkthrough.
@@ -821,20 +884,20 @@ If you're locked out, see **Lockout Recovery** below for the full walkthrough.
 The playbook detected `/var/run/reboot-required` on the server. This usually means a kernel update was installed. Reboot the server:
 
 ```bash
-ssh -p 2222 root@YOUR_SERVER_IP 'reboot'
+ssh -p 2222 ubuntu@YOUR_SERVER_IP 'sudo reboot'
 ```
 
 ### Playbook fails on a non-Ubuntu system
 
 This playbook only supports Ubuntu 24.04 and later. It validates the OS version before running and will fail with a clear error message on unsupported systems.
 
-### Changed `ssh_port` leaves an orphaned UFW rule
+### Changing `ssh_port` on a running server
 
-If you change `ssh_port` after the first run (e.g., from `2222` to `2200`), the playbook adds the new rate-limit rule but does not remove the old one. Delete it manually:
+Set the new `ssh_port` in `group_vars/all.yml` and run `make run`. The firewall admits the new port before sshd moves, the play follows sshd there (inside the lockout guard), and the old port's `limit`/`allow` rules are removed. Afterwards set `ansible_port` in `inventory/hosts.yml` to the new port; the run prints a reminder.
 
-```bash
-ssh -p <new_port> root@YOUR_SERVER_IP 'ufw delete limit <old_port>/tcp'
-```
+### "ansible_user/ansible_port were passed with -e"
+
+Preflight refuses connection variables passed as extra vars (and the `ansible_ssh_user`/`ansible_ssh_port` aliases in the inventory): they outrank the play's own reconnects, so it could not follow sshd to its new port and user. Use `make bootstrap` (`BOOTSTRAP_USER`, `BOOTSTRAP_PORT`) for the first run, and plain `ansible_user`/`ansible_port` in the inventory.
 
 ### Testing changes before applying
 
@@ -848,14 +911,18 @@ This runs the playbook in check mode with diff output, showing what would change
 
 ### "A worker was found in a dead state" (control machine on Python 3.14 / macOS)
 
-On some newer control-machine setups — notably **macOS with Python 3.14** — Ansible's default OpenSSH connection plugin can crash its worker processes with `A worker was found in a dead state`. A reliable workaround is to switch the control machine to the `paramiko` transport:
+On **macOS with Python 3.14**, Ansible's OpenSSH connection plugin can crash its forked workers with `A worker was found in a dead state`. The project venv avoids this: `make setup` pins Python 3.13 (see `.python-version`), so run everything through `make` (or `uv run ...`) instead of a system-wide Ansible.
+
+If you previously worked around it with `ANSIBLE_TRANSPORT=paramiko` (in your shell profile or `Makefile.local`), remove that: paramiko was removed in ansible-core 2.21, and `make` prints a warning while it is still set.
+
+### "REMOTE HOST IDENTIFICATION HAS CHANGED" after rebuilding a server
+
+Host keys are trusted on first use (`StrictHostKeyChecking=accept-new` in `ansible.cfg`): a new server's key is recorded in `~/.ssh/known_hosts`, and a *changed* key is refused, because that is exactly what a man-in-the-middle looks like. If you rebuilt the server on the same IP, forget the old keys and run again:
 
 ```bash
-export ANSIBLE_TRANSPORT=paramiko
-export ANSIBLE_FORKS=1
+ssh-keygen -R YOUR_SERVER_IP
+ssh-keygen -R "[YOUR_SERVER_IP]:2222"
 ```
-
-Add those to your shell profile, or drop them in a gitignored `Makefile.local` (see the `-include Makefile.local` hook in the `Makefile`) so `make` picks them up automatically. This is a control-machine issue, not a server one; revert once `ansible-core` resolves the Python 3.14 incompatibility.
 
 ### "Error reading SSH protocol banner" / dropped connections on repeated runs
 
@@ -870,7 +937,11 @@ That inserts an `allow` rule ahead of the `limit` rule, so trusted sources are n
 
 ## Lockout Recovery
 
-If you can't SSH in after a playbook run, you're not stuck — your VPS provider's web console gives you root access even when sshd is broken. Walk through this in order.
+If you can't SSH in after a playbook run, you're not stuck.
+
+**First, wait ten minutes.** If the run broke SSH access while changing sshd or the firewall, the on-host lockout guard restores the previous `sshd_config`, reopens the previous port in UFW and restarts sshd on its own (`ssh_access_guard_timeout`, default 600 s). Try the old endpoint again. Once you're back in, `journalctl -t ssh-access-guard` shows what happened.
+
+If that doesn't help, your VPS provider's web console gives you a shell even when sshd is broken. Walk through this in order.
 
 ### 1. Access the provider's web console
 
@@ -884,7 +955,7 @@ Every VPS provider offers a browser-based console. Common entry points:
 | AWS EC2 | Connect → Serial Console (or EC2 Instance Connect) |
 | Vultr | Instance page → View Console |
 
-Log in as root. Most providers let you set or reset a root password from their UI if you don't have one.
+Root's password is locked and the admin user usually has none, so first set or reset the root password from the provider's UI (every provider above offers this), then log in as root.
 
 ### 2. Triage — identify the failure mode
 
@@ -894,6 +965,7 @@ ss -tlnp | grep sshd                          # what port is it bound to?
 ufw status verbose                            # firewall blocking something?
 fail2ban-client status sshd                   # is your IP banned?
 tail -30 /var/log/auth.log                    # why are connections failing?
+journalctl -t ssh-access-guard                # did the lockout guard fire?
 grep -E "^(Port|AllowGroups|ListenAddress)" /etc/ssh/sshd_config
 ```
 
@@ -905,27 +977,28 @@ grep -E "^(Port|AllowGroups|ListenAddress)" /etc/ssh/sshd_config
 | UFW blocks the SSH port | `ufw allow 2222/tcp && ufw reload` |
 | sshd bound to the wrong address | Edit `ListenAddress` in `/etc/ssh/sshd_config`, then `systemctl restart ssh` |
 | `AllowGroups` locks you out | Edit or comment out the line, then `systemctl restart ssh` |
-| sshd refuses key auth | Check `authorized_keys` perms: `chmod 600 /root/.ssh/authorized_keys` |
+| sshd refuses key auth | Check the admin user's `authorized_keys` perms: `chmod 600 /home/ubuntu/.ssh/authorized_keys` |
 
 ### 4. Full config rollback from backup
 
-The playbook writes timestamped backups (`backup: true`) next to the original for `sshd_config`, `jail.local`, `daemon.json`, and `fstab`. When ansible can't reach the host, use them manually:
+The previous `sshd_config` is kept at `/var/lib/ansible-server-bootstrap/sshd_config.prev`, and timestamped backups (`backup: true`) sit next to `jail.local`, `daemon.json` and `fstab`. When Ansible can't reach the host, use them manually:
 
 ```bash
-ls -lt /etc/ssh/sshd_config.*~                # most recent first
-cp /etc/ssh/sshd_config.<NNNN.TIMESTAMP>~ /etc/ssh/sshd_config
-sshd -t                                       # validate syntax
+sshd -t -f /var/lib/ansible-server-bootstrap/sshd_config.prev     # validate first
+sshd -T -f /var/lib/ansible-server-bootstrap/sshd_config.prev | grep ^port
+ufw allow <that-port>/tcp                     # make sure the firewall admits it
+cp /var/lib/ansible-server-bootstrap/sshd_config.prev /etc/ssh/sshd_config
 systemctl restart ssh
 ```
 
-Repeat the same pattern for `/etc/fail2ban/jail.local`, `/etc/docker/daemon.json`, or `/etc/fstab` as needed. This is the manual equivalent of `make rollback`.
+Repeat the copy pattern for `/etc/fail2ban/jail.local.*~`, `/etc/docker/daemon.json.*~`, or `/etc/fstab.*~` as needed. This is the manual equivalent of `make rollback`.
 
 ### 5. Verify access is restored
 
 From your workstation:
 
 ```bash
-ssh -p 2222 root@YOUR_SERVER_IP
+ssh -p 2222 ubuntu@YOUR_SERVER_IP
 ```
 
 ### 6. Fix the source of truth before re-running
@@ -934,21 +1007,15 @@ Don't just rerun `make run` — whatever broke the server is still in your `grou
 
 ## CI
 
-A GitHub Actions workflow (`.github/workflows/lint.yml`) runs `ansible-lint` on every push and pull request to `master`. To run it locally:
+Two GitHub Actions workflows gate every pull request to `master`:
 
-Install [ansible-lint](https://docs.ansible.com/projects/lint/installing/):
+- **CI** (`.github/workflows/ci.yml`) runs `make lint` (yamllint, ansible-lint, syntax checks of all playbooks, shellcheck, actionlint, and a [zizmor](https://docs.zizmor.sh/) security audit of the workflows) with the same pinned venv and collections as your machine. Its `required` job aggregates every other job and is the single check branch protection needs.
+- **PR metadata** (`.github/workflows/pr-meta.yml`) checks that the PR title (which becomes the squash-commit subject) and every commit subject follow Conventional Commits.
 
-```bash
-# macOS
-brew install ansible-lint
-
-# pip (any platform)
-pip3 install ansible-lint
-```
-
-Then run:
+Every workflow starts from `permissions: {}`, grants each job only what it needs, never persists the checkout token, and pins actions to full commit SHAs. To run the same checks locally:
 
 ```bash
+make setup   # once
 make lint
 ```
 
