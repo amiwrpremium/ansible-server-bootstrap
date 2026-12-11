@@ -51,8 +51,10 @@
   become: false
   changed_when: false
   register: ssh_access_probe
-  retries: 2
-  delay: 5
+  # `ufw limit` blocks a source after 6 new connections in 30 s and every
+  # further attempt renews the block, so retries are spaced past that window.
+  retries: 3
+  delay: 20
   until: ssh_access_probe is succeeded
   when:
     - not ansible_check_mode
