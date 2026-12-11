@@ -87,7 +87,9 @@ boot_vm() { # boot_vm <base image>
     [ "${E2E_ALLOW_TCG:-0}" = 1 ] || die "/dev/kvm is not available (set E2E_ALLOW_TCG=1 to emulate, very slowly)"
     accel=tcg
   fi
-  qemu-system-x86_64 -machine "accel=$accel" -cpu "$([ "$accel" = kvm ] && echo host || echo max)" \
+  # Multi-threaded TCG when emulating, so both vCPUs make progress.
+  qemu-system-x86_64 -machine q35 -accel "$([ "$accel" = kvm ] && echo kvm || echo tcg,thread=multi)" \
+    -cpu "$([ "$accel" = kvm ] && echo host || echo max)" \
     -smp 2 -m 4096 \
     -drive "if=virtio,format=qcow2,file=$WORK/disk.qcow2" \
     -drive "if=virtio,format=raw,file=$WORK/seed.iso" \
