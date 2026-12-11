@@ -1,22 +1,64 @@
 ---
-# SSH
+# Every change here that can cut SSH access runs inside an on-host lockout guard
+# (roles/ssh_access), and the connection follows sshd to its new port and user
+# before the firewall is enabled. The order is deliberate:
+#
+#   1. apply handlers queued by earlier roles while sshd is untouched
+#   2. firewall rules for the SSH port, *before* sshd moves there
+#   3. arm the guard (auto-revert unless this run confirms access in time)
+#   4. sshd: standalone service, dev-sec hardening, restart
+#   5. reconnect as admin_user on ssh_port and prove access (gate 2)
+#   6. enable the firewall and prove access through it (gate 3)
+#   7. disarm the guard; only then lock root's password and harden the rest
+#
+# The admin user is created, keyed and connected to by the admin_user role
+# (gate 1), which always runs first.
 
-- name: Ensure .ssh directory exists
-  ansible.builtin.file:
-    path: /root/.ssh
-    state: directory
-    mode: '0700'
-    owner: root
-    group: root
-  tags: [ssh]
+# 1. Handlers queued by earlier roles (Docker, journald, node_exporter) run now:
+#    a failing one must not stand between dev-sec's sshd change and its restart.
+- name: Apply handlers queued by earlier roles before touching SSH
+  ansible.builtin.meta: flush_handlers
+  tags: [ssh, firewall]
 
-- name: Add authorized SSH keys
-  ansible.posix.authorized_key:
-    user: root
+# 2. Firewall rules for the SSH port. If UFW is already active (a re-run after
+#    changing ssh_port, or an image that ships it enabled) they are live at once,
+#    so the new port is open before sshd moves to it.
+
+- name: Install UFW
+  ansible.builtin.apt:
+    name: ufw
     state: present
-    exclusive: "{{ ssh_authorized_keys_exclusive | default(true) }}"
-    key: "{{ ssh_public_keys | join('\n') }}"
-  tags: [ssh]
+  register: security_ufw_install
+  until: security_ufw_install is succeeded
+  retries: 3
+  delay: 5
+  tags: [ssh, firewall]
+
+# Trusted sources are allowed before the rate-limit rule so repeated connections
+# (e.g. an Ansible control machine) are not throttled by "ufw limit".
+- name: Allow SSH from trusted source IPs
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_port }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+  loop: "{{ ufw_ssh_allow_from | default([]) }}"
+  tags: [ssh, firewall]
+
+- name: Rate limit SSH on custom port
+  community.general.ufw:
+    rule: limit
+    port: "{{ ssh_port }}"
+    proto: tcp
+  tags: [ssh, firewall]
+
+- name: Allow additional UFW ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.port }}"
+    proto: "{{ item.proto | default('tcp') }}"
+  loop: "{{ ufw_allow_ports | default([]) }}"
+  tags: [firewall]
 
 # dev-sec's ssh_hardening expects a space-separated AllowGroups string, but our
 # public var is a list. Convert here (a self-referencing include var would recurse).
@@ -25,22 +67,8 @@
     security_ssh_allow_groups_str: "{{ ssh_allow_groups | join(' ') }}"
   tags: [ssh]
 
-# Delegate sshd hardening (ciphers/MACs/KEX, auth policy, sshd_config) to dev-sec.
-# The role notifies its own restart handler, which our end-of-role flush_handlers
-# applies on the new port; "Verify SSH is reachable" then confirms it.
-- name: Harden SSH daemon (dev-sec)
-  ansible.builtin.include_role:
-    name: devsec.hardening.ssh_hardening
-  vars:
-    ssh_server_ports: ["{{ ssh_port }}"]
-    ssh_permit_root_login: "{{ ssh_permit_root_login | default('prohibit-password') }}"
-    ssh_server_password_login: false
-    ssh_allow_groups: "{{ security_ssh_allow_groups_str }}"
-    ssh_max_auth_retries: "{{ ssh_max_auth_tries }}"
-    ssh_banner: true
-    ssh_banner_path: /etc/ssh/banner
-  tags: [ssh]
-
+# Create the banner BEFORE dev-sec runs — dev-sec points sshd's Banner directive
+# at this file, and sshd rejects connections if the banner path is missing.
 - name: Create SSH banner
   ansible.builtin.copy:
     dest: /etc/ssh/banner
@@ -53,17 +81,96 @@
     mode: '0644'
   tags: [ssh]
 
-# UFW
+# 3. From here until "Disarm", a run that cannot prove access on the new
+#    endpoint makes the server restore the sshd_config it connected through.
+- name: Arm the SSH lockout guard
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: guard_arm
+  tags: [ssh, firewall]
 
-- name: Install UFW
-  ansible.builtin.apt:
-    name: ufw
-    state: present
-  register: security_ufw_install
-  until: security_ufw_install is succeeded
-  retries: 3
-  delay: 5
-  tags: [firewall]
+# 4. dev-sec stops ssh.socket and only starts ssh.service two tasks later. On
+#    Ubuntu 24.04 stopping the socket also stops sshd, so for that window no new
+#    connection is accepted. Doing the switch in one remote command closes the
+#    gap; dev-sec's own tasks then find nothing left to do.
+#    Both units are stopped before the standalone start: a socket-activated sshd
+#    left running would still hold the listener it inherited from the socket.
+#    Existing sessions survive (ssh.service uses KillMode=process). If sshd will
+#    not start standalone, socket activation is restored before failing, so
+#    the server is never left without a listener.
+- name: Run sshd as a standalone service instead of socket-activated
+  ansible.builtin.shell: |
+    set -u
+    if [ "$(systemctl is-enabled ssh.socket 2>/dev/null || true)" = masked ]; then
+      echo unchanged
+      exit 0
+    fi
+    systemctl stop ssh.socket ssh.service || true
+    systemctl mask ssh.socket
+    rm -f /etc/systemd/system/ssh.service.d/00-socket.conf \
+          /etc/systemd/system/ssh.service.requires/ssh.socket \
+          /etc/systemd/system/sockets.target.wants/ssh.socket
+    systemctl daemon-reload
+    systemctl enable ssh.service
+    for attempt in 1 2 3; do
+      if systemctl start ssh.service && systemctl is-active --quiet ssh.service; then
+        echo changed
+        exit 0
+      fi
+      echo "attempt $attempt: ssh.service did not start" >&2
+      sleep 2
+    done
+    {
+      echo "ssh.service would not start standalone; restoring socket activation"
+      systemctl --no-pager --full status ssh.service
+      journalctl --no-pager -u ssh.service -n 40
+      ss -ltnp
+      /usr/sbin/sshd -t
+    } 1>&2
+    systemctl unmask ssh.socket
+    systemctl daemon-reload
+    systemctl start ssh.socket
+    exit 1
+  args:
+    executable: /bin/bash
+  register: security_ssh_standalone
+  changed_when: security_ssh_standalone.stdout == 'changed'
+  tags: [ssh]
+
+# Delegate sshd hardening (ciphers/MACs/KEX, auth policy, sshd_config) to dev-sec.
+# `apply` is required for --tags ssh to reach the included tasks: tags on a
+# dynamic include_role only select the include itself.
+- name: Harden SSH daemon (dev-sec)
+  ansible.builtin.include_role:
+    name: devsec.hardening.ssh_hardening
+    apply:
+      tags: [ssh]
+  vars:
+    ssh_server_ports: ["{{ ssh_port }}"]
+    ssh_permit_root_login: "{{ security_permit_root_login | default('no') }}"
+    ssh_server_password_login: false
+    ssh_allow_groups: "{{ security_ssh_allow_groups_str }}"
+    ssh_max_auth_retries: "{{ ssh_max_auth_tries }}"
+    ssh_banner: true
+    ssh_banner_path: /etc/ssh/banner
+  tags: [ssh]
+
+# Only dev-sec's "Restart sshd" can be pending here (step 1 flushed the rest).
+- name: Restart sshd with the hardened configuration
+  ansible.builtin.meta: flush_handlers
+  tags: [ssh]
+
+# 5. Gate 2: a fresh login as admin_user on ssh_port. Nothing between the restart
+#    above and this point may need a new connection to the old endpoint.
+- name: Follow sshd to its new endpoint and prove access
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: connect
+  vars:
+    ssh_access_port: "{{ ssh_port }}"
+  tags: [ssh]
+
+# 6. Firewall policy, then gate 3 through the enabled firewall.
 
 - name: Set UFW default deny incoming
   community.general.ufw:
@@ -77,36 +184,100 @@
     policy: allow
   tags: [firewall]
 
-# Trusted sources are allowed before the rate-limit rule so repeated connections
-# (e.g. an Ansible control machine) are not throttled by "ufw limit".
-- name: Allow SSH from trusted source IPs
-  community.general.ufw:
-    rule: allow
-    port: "{{ ssh_port }}"
-    proto: tcp
-    from_ip: "{{ item }}"
-  loop: "{{ ufw_ssh_allow_from }}"
-  tags: [firewall]
-
-- name: Rate limit SSH on custom port
-  community.general.ufw:
-    rule: limit
-    port: "{{ ssh_port }}"
-    proto: tcp
-  tags: [firewall]
-
-- name: Allow additional UFW ports
-  community.general.ufw:
-    rule: allow
-    port: "{{ item.port }}"
-    proto: "{{ item.proto | default('tcp') }}"
-  loop: "{{ ufw_allow_ports }}"
-  tags: [firewall]
-
 - name: Enable UFW
   community.general.ufw:
     state: enabled
   tags: [firewall]
+
+- name: Prove access through the enabled firewall
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: connect
+  vars:
+    ssh_access_port: "{{ ssh_port }}"
+  tags: [ssh, firewall]
+
+# 7. Access is proven: stop the auto-revert.
+- name: Disarm the SSH lockout guard
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: guard_disarm
+  tags: [ssh, firewall]
+
+# sshd no longer listens on the port it left, so close it in the firewall too.
+- name: Remove firewall rules for the port sshd moved away from
+  community.general.ufw:
+    rule: "{{ item }}"
+    port: "{{ ssh_access_prev_port }}"
+    proto: tcp
+    delete: true
+  loop: [limit, allow]
+  when:
+    - (ssh_access_prev_port | int) != (ssh_port | int)
+    # ...unless something else is deliberately served on that port
+    - (ssh_access_prev_port | int) not in (ufw_allow_ports | default([]) | map(attribute='port') | map('int') | list)
+  tags: [ssh, firewall]
+
+- name: Remove trusted-source rules for the port sshd moved away from
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_access_prev_port }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    delete: true
+  loop: "{{ ufw_ssh_allow_from | default([]) }}"
+  when:
+    - (ssh_access_prev_port | int) != (ssh_port | int)
+    # ...unless something else is deliberately served on that port
+    - (ssh_access_prev_port | int) not in (ufw_allow_ports | default([]) | map(attribute='port') | map('int') | list)
+  tags: [ssh, firewall]
+
+# Locked only after the guard is disarmed: if the guard had to revert, a fresh
+# server keeps the root access the run started with.
+- name: Lock root password
+  ansible.builtin.user:
+    name: root
+    password_lock: true
+  tags: [ssh]
+
+# Log forwarding
+
+- name: Install rsyslog
+  ansible.builtin.apt:
+    name: rsyslog
+    state: present
+  register: security_rsyslog_install
+  until: security_rsyslog_install is succeeded
+  retries: 3
+  delay: 5
+  tags: [syslog]
+
+- name: Configure remote syslog forwarding
+  ansible.builtin.template:
+    src: rsyslog-remote.conf.j2
+    dest: /etc/rsyslog.d/50-remote.conf
+    owner: root
+    group: root
+    mode: '0644'
+    backup: true
+  when: remote_syslog_host | length > 0
+  notify: security_restart_rsyslog
+  tags: [syslog]
+
+- name: Remove remote syslog forwarding config when disabled
+  ansible.builtin.file:
+    path: /etc/rsyslog.d/50-remote.conf
+    state: absent
+  when: remote_syslog_host | length == 0
+  notify: security_restart_rsyslog
+  tags: [syslog]
+
+- name: Enable rsyslog service
+  ansible.builtin.systemd:
+    name: rsyslog
+    state: started
+    enabled: true
+  tags: [syslog]
 
 # Fail2ban
 
@@ -128,7 +299,7 @@
     group: root
     mode: '0644'
     backup: true
-  notify: Restart fail2ban
+  notify: security_restart_fail2ban
   tags: [fail2ban]
 
 - name: Enable fail2ban
@@ -172,10 +343,13 @@
 # Delegate OS hardening (network/kernel sysctls, /dev/shm, module blacklist,
 # login.defs, PAM/pwquality, auditd, umask/suid) to dev-sec. sysctl_overwrite
 # re-asserts IP forwarding for Docker; os_unused_filesystems keeps vfat/squashfs
-# OFF the blacklist so UEFI hosts (/boot/efi is vfat) still boot.
+# OFF the blacklist so UEFI hosts (/boot/efi is vfat) still boot. The admin user
+# is exempt from password ageing: an expired password would block its key logins.
 - name: Harden the OS (dev-sec)
   ansible.builtin.include_role:
     name: devsec.hardening.os_hardening
+    apply:
+      tags: [kernel]
   vars:
     sysctl_overwrite:
       net.ipv4.ip_forward: 1
@@ -190,6 +364,8 @@
       - sctp
       - rds
       - tipc
+    os_users_without_password_ageing:
+      - "{{ admin_user }}"
   tags: [kernel]
 
 # Unattended upgrades
@@ -260,12 +436,6 @@
     mode: '0644'
   tags: [updates]
 
-- name: Lock root password
-  ansible.builtin.user:
-    name: root
-    password_lock: true
-  tags: [ssh]
-
 # Audit tooling
 
 - name: Install Lynis
@@ -287,45 +457,6 @@
     mode: '0644'
   tags: [audit]
 
-# Log forwarding
-
-- name: Install rsyslog
-  ansible.builtin.apt:
-    name: rsyslog
-    state: present
-  register: security_rsyslog_install
-  until: security_rsyslog_install is succeeded
-  retries: 3
-  delay: 5
-  tags: [syslog]
-
-- name: Configure remote syslog forwarding
-  ansible.builtin.template:
-    src: rsyslog-remote.conf.j2
-    dest: /etc/rsyslog.d/50-remote.conf
-    owner: root
-    group: root
-    mode: '0644'
-    backup: true
-  when: remote_syslog_host | length > 0
-  notify: Restart rsyslog
-  tags: [syslog]
-
-- name: Remove remote syslog forwarding config when disabled
-  ansible.builtin.file:
-    path: /etc/rsyslog.d/50-remote.conf
-    state: absent
-  when: remote_syslog_host | length == 0
-  notify: Restart rsyslog
-  tags: [syslog]
-
-- name: Enable rsyslog service
-  ansible.builtin.systemd:
-    name: rsyslog
-    state: started
-    enabled: true
-  tags: [syslog]
-
 # Reboot check
 
 - name: Check if reboot is required
@@ -339,19 +470,3 @@
     msg: "WARNING: A system reboot is required (likely due to a kernel update). Please schedule a reboot."
   when: security_reboot_required.stat.exists
   tags: [reboot]
-
-# SSH reachability verification
-
-- name: Flush handlers so SSH restart completes before verification
-  ansible.builtin.meta: flush_handlers
-
-- name: Verify SSH is reachable on the configured port
-  ansible.builtin.wait_for:
-    host: "{{ ansible_host }}"
-    port: "{{ ssh_port }}"
-    state: started
-    timeout: 60
-    delay: 5
-  delegate_to: localhost
-  become: false
-  tags: [ssh]
