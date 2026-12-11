@@ -13,5 +13,6 @@
 - name: Wait for a fresh login as the admin user
   ansible.builtin.wait_for_connection:
     delay: 2
-    sleep: 5
+    # Gentle on `ufw limit`: each attempt is a new connection.
+    sleep: 10
     timeout: "{{ ssh_access_wait_timeout }}"
