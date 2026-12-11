@@ -9,6 +9,7 @@ galaxy_info:
     - name: Ubuntu
       versions:
         - noble
+        - resolute
 # Ordering between roles is the playbook's job; shared steps are reached with
 # import_role/include_role (e.g. ssh_access), not dependencies.
 dependencies: []
