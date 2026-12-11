@@ -67,13 +67,17 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::add-mask::$(cat "$WORK/root.pw")";
 umask 022
 
 # --- Configuration: the documented user steps, with test values --------------
-"$REPO/.venv/bin/python" - "$SRC" "$WORK/id_ed25519.pub" <<'PY'
+# Under TCG emulation everything is several times slower: give the lockout guard
+# (default 600 s) and the boot waits more room so slowness is not a false failure.
+if [ -w /dev/kvm ]; then GUARD_TIMEOUT=600; BOOT_TRIES=150; else GUARD_TIMEOUT=2400; BOOT_TRIES=600; fi
+"$REPO/.venv/bin/python" - "$SRC" "$WORK/id_ed25519.pub" "$GUARD_TIMEOUT" <<'PY'
 import sys, yaml
-src, pub = sys.argv[1], open(sys.argv[2]).read().strip()
+src, pub, guard = sys.argv[1], open(sys.argv[2]).read().strip(), int(sys.argv[3])
 with open(f"{src}/group_vars/example.all.yml") as f:
     cfg = yaml.safe_load(f)
 # A hostname that differs from cloud-init's local-hostname, so a reset at boot shows.
-cfg.update({"ssh_public_keys": [pub], "hostname": "asb-e2e-host", "swap_size": "512M"})
+cfg.update({"ssh_public_keys": [pub], "hostname": "asb-e2e-host", "swap_size": "512M",
+            "ssh_access_guard_timeout": guard})
 with open(f"{src}/group_vars/all.yml", "w") as f:
     yaml.safe_dump(cfg, f, sort_keys=False)
 PY
@@ -95,7 +99,7 @@ log "image noble/$serial"
 image=$(fetch_image "$serial")
 log "booting the VM"
 boot_vm "$image"
-wait_banner 2022 120 || die "the VM never offered SSH on port 22"
+wait_banner 2022 "$BOOT_TRIES" || die "the VM never offered SSH on port 22"
 
 log "preconditions: fresh VPS state"
 root_password_ssh 2022 'cloud-init status --wait >/dev/null; ! getent passwd ubuntu' \
@@ -139,7 +143,7 @@ admin_ssh 'curl -fsS http://127.0.0.1:9100/metrics | grep -q "^node_exporter_bui
 log "reboot survival"
 admin_ssh 'sudo systemctl reboot' || true
 sleep 15
-wait_banner 2222 120 || die "SSH did not come back on 2222 after a reboot"
+wait_banner 2222 "$BOOT_TRIES" || die "SSH did not come back on 2222 after a reboot"
 admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw status | grep -q "Status: active"' \
   || die "after reboot: admin login, swap or UFW is not as expected"
 [ "$(admin_ssh hostname)" = asb-e2e-host ] || die "after reboot the hostname is '$(admin_ssh hostname)', not asb-e2e-host"
