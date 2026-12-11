@@ -45,12 +45,13 @@ This runs `yamllint --strict`, `ansible-lint` (production profile), a syntax che
 
 ### End-to-end test
 
-CI runs `make e2e` on every pull request that touches more than docs: it boots a fresh Ubuntu 24.04 cloud image under KVM and runs the real bootstrap against it (see `tests/e2e/run.sh` for exactly what is checked). If it fails, download the `e2e-diagnostics` artifact from the run: it has the VM console log, every Ansible log, and the guest's sshd/UFW/fail2ban/guard journal.
+CI runs `make e2e` on every pull request that touches more than docs: it boots fresh Ubuntu 24.04 (noble) and 26.04 (resolute) cloud images under KVM, one job each, and runs the real bootstrap against them (see `tests/e2e/run.sh` for exactly what is checked). If one fails, download that release's `e2e-diagnostics-<release>` artifact from the run: it has the VM console log, every Ansible log, and the guest's sshd/UFW/fail2ban/guard journal.
 
 To run it yourself you need Linux with `/dev/kvm` and `qemu-system-x86 qemu-utils cloud-image-utils sshpass gpgv ubuntu-cloudimage-keyring`:
 
 ```bash
-make e2e                 # E2E_KEEP=1 leaves the VM running for inspection
+make e2e                       # Ubuntu 24.04; E2E_KEEP=1 leaves the VM running for inspection
+E2E_RELEASE=resolute make e2e  # Ubuntu 26.04
 ```
 
 ## Commit Messages
