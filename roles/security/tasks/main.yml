@@ -350,6 +350,31 @@
   when: "'bbr' in (security_tcp_cc.content | b64decode)"
   tags: [kernel]
 
+# Ubuntu's apport crash reporter sets fs.suid_dumpable to 2 whenever it starts,
+# i.e. at every boot, silently undoing os_hardening's 0 after any reboot. CIS
+# also recommends turning automatic error reporting off on servers.
+- name: Check for the apport crash reporter
+  ansible.builtin.stat:
+    path: /etc/default/apport
+  register: security__apport
+  tags: [kernel]
+
+- name: Disable apport
+  when: security__apport.stat.exists
+  tags: [kernel]
+  block:
+    - name: Turn apport off in its defaults file
+      ansible.builtin.lineinfile:
+        path: /etc/default/apport
+        regexp: '^enabled='
+        line: enabled=0
+
+    - name: Stop and disable the apport service
+      ansible.builtin.systemd_service:
+        name: apport
+        state: stopped
+        enabled: false
+
 # Delegate OS hardening (network/kernel sysctls, /dev/shm, module blacklist,
 # login.defs, PAM/pwquality, auditd, umask/suid) to dev-sec. sysctl_overwrite
 # re-asserts IP forwarding for Docker; os_unused_filesystems keeps vfat/squashfs
