@@ -67,18 +67,19 @@ root_password_ssh() { # root_password_ssh <port> <command...>
     -p "$port" root@127.0.0.1 "$@"
 }
 
-# Fetch the Ubuntu 24.04 cloud image (cached by serial) and verify it: the
+# Fetch an Ubuntu cloud image (cached by release and serial) and verify it: the
 # signature over SHA256SUMS when the keyring is available, then the checksum.
-fetch_image() { # fetch_image <serial> -> prints image path
-  local serial=$1
-  local base="https://cloud-images.ubuntu.com/noble/$serial"
-  local dir="$CACHE/$serial"
-  local img="$dir/noble-server-cloudimg-amd64.img"
+fetch_image() { # fetch_image <release> <serial> -> prints image path
+  local release=$1 serial=$2
+  local name="$release-server-cloudimg-amd64.img"
+  local base="https://cloud-images.ubuntu.com/$release/$serial"
+  local dir="$CACHE/$release/$serial"
+  local img="$dir/$name"
   mkdir -p "$dir"
   if [ ! -s "$img" ]; then
     curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS"
     curl -fsSL --retry 3 -o "$dir/SHA256SUMS.gpg" "$base/SHA256SUMS.gpg"
-    curl -fsSL --retry 3 -o "$img.part" "$base/noble-server-cloudimg-amd64.img"
+    curl -fsSL --retry 3 -o "$img.part" "$base/$name"
     mv "$img.part" "$img"
   fi
   local keyring=/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg
@@ -88,7 +89,7 @@ fetch_image() { # fetch_image <serial> -> prints image path
   elif [ "${E2E_REQUIRE_SIGNATURE:-1}" = 1 ]; then
     die "cannot verify the image signature (install gpgv + ubuntu-cloudimage-keyring, or set E2E_REQUIRE_SIGNATURE=0)"
   fi
-  (cd "$dir" && grep ' \*\?noble-server-cloudimg-amd64.img$' SHA256SUMS | sha256sum -c - >&2) \
+  (cd "$dir" && grep " \\*\\?$name\$" SHA256SUMS | sha256sum -c - >&2) \
     || { rm -f "$img"; die "image checksum mismatch"; }
   printf '%s\n' "$img"
 }
