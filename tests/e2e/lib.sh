@@ -18,11 +18,13 @@ ssh_banner() {
   timeout 10 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1 && head -c 4 <&3" 2>/dev/null || true
 }
 
+# Each probe is a new connection, which counts against the server's `ufw limit`
+# once the firewall is up, so poll gently.
 wait_banner() { # wait_banner <port> [tries]
   local tries=${2:-90}
   for _ in $(seq 1 "$tries"); do
     [ "$(ssh_banner "$1")" = "SSH-" ] && return 0
-    sleep 2
+    sleep 5
   done
   return 1
 }
