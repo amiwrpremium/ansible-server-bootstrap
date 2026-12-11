@@ -146,6 +146,9 @@ admin_ssh 'sudo systemctl reboot' || true
 admin_ssh_close
 sleep 15
 wait_banner 2222 "$BOOT_TRIES" || die "SSH did not come back on 2222 after a reboot"
+# The polling above hit port 2222 repeatedly while the firewall was already up;
+# let `ufw limit`'s 30 s window clear before logging in again, as a person would.
+sleep 35
 admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw status | grep -q "Status: active"' \
   || die "after reboot: admin login, swap or UFW is not as expected"
 [ "$(admin_ssh hostname)" = asb-e2e-host ] || die "after reboot the hostname is '$(admin_ssh hostname)', not asb-e2e-host"
