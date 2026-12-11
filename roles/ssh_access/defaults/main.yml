@@ -1,0 +1,13 @@
+---
+# How long the lockout guard waits for the run to confirm SSH access before it
+# restores the previous sshd_config. Must exceed the time between arming and
+# disarming (sshd hardening, firewall enable, two fresh-login checks).
+ssh_access_guard_timeout: 600
+
+# How long to wait for a fresh login on a new SSH endpoint.
+ssh_access_wait_timeout: 120
+
+# Also prove access with a plain `ssh -o BatchMode=yes` from the control machine
+# (key-only, no connection reuse). Disable only if the control machine cannot run
+# the ssh client directly.
+ssh_access_controller_probe: true

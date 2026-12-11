@@ -1,6 +1,12 @@
 ---
-skip_list:
-  - ignore-errors
-  - command-instead-of-shell
-  - no-changed-when
-  - risky-shell-pipe
+# Make the bar explicit instead of depending on the ansible-lint version's default.
+profile: production
+# Never let lint install or upgrade collections: use the pinned set from
+# requirements.yml that `make setup` installed into .ansible/collections.
+offline: true
+exclude_paths:
+  - .ansible/
+  - .venv/
+  - .github/
+# No rules are skipped. Justify any exception inline with `# noqa: <rule>` on
+# the task it applies to.

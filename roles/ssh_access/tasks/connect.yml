@@ -1,0 +1,67 @@
+---
+# Re-point this host's connection at admin_user@<ssh_access_port> and prove that a
+# *fresh* login works there: key-only authentication plus passwordless sudo.
+#
+# set_fact is used because it outranks inventory and play vars and can be set
+# again later in the run, so the connection can follow sshd when it moves.
+# Extra vars (-e ansible_user / -e ansible_port) would outrank it and pin the
+# connection for the whole run; preflight.yml refuses them for that reason.
+#
+# Required: ssh_access_port.
+
+# Reconnect only when the endpoint really moves. Every new TCP connection counts
+# against `ufw limit` (6 per 30 s per source), so a run whose endpoint does not
+# change must not open extra ones; the probe below still proves a fresh login.
+- name: Move the connection to the admin user on the target port
+  ansible.builtin.include_tasks:
+    file: move.yml
+    apply:
+      tags: [always]
+  when:
+    - not ansible_check_mode
+    - ansible_user != admin_user or (ansible_port | int) != (ssh_access_port | int)
+
+# The Ansible connection above may have reused a multiplexed session or a password
+# from --ask-pass. This plain BatchMode login cannot: it proves the admin user's
+# key and passwordless sudo work exactly the way a human logs in next.
+- name: Prove key-only login and passwordless sudo from the control machine
+  vars:
+    ssh_access_host: "{{ hostvars[inventory_hostname]['ansible_host'] | default(inventory_hostname) }}"
+    ssh_access_key: >-
+      {{ hostvars[inventory_hostname]['ansible_ssh_private_key_file']
+         | default(hostvars[inventory_hostname]['ansible_private_key_file'] | default('')) }}
+    ssh_access_common_args: >-
+      {{ hostvars[inventory_hostname]['ansible_ssh_common_args']
+         | default(lookup('ansible.builtin.config', 'ssh_common_args', plugin_type='connection', plugin_name='ssh'), true)
+         | default('', true) }}
+  ansible.builtin.command:
+    argv: >-
+      {{ ['ssh',
+          '-o', 'BatchMode=yes',
+          '-o', 'PreferredAuthentications=publickey',
+          '-o', 'StrictHostKeyChecking=accept-new',
+          '-o', 'ControlMaster=no',
+          '-o', 'ControlPath=none',
+          '-o', 'ConnectTimeout=15',
+          '-p', ssh_access_port | string]
+         + (['-o', 'IdentitiesOnly=yes', '-i', ssh_access_key | expanduser] if ssh_access_key | length > 0 else [])
+         + (ssh_access_common_args | split)
+         + [admin_user ~ '@' ~ ssh_access_host, 'sudo -n true'] }}
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: ssh_access_probe
+  # `ufw limit` blocks a source after 6 new connections in 30 s and every
+  # further attempt renews the block, so retries are spaced past that window.
+  retries: 3
+  delay: 20
+  until: ssh_access_probe is succeeded
+  when:
+    - not ansible_check_mode
+    - ssh_access_controller_probe | bool
+
+- name: Prove passwordless sudo over the Ansible connection
+  ansible.builtin.command: sudo -n true
+  become: false
+  changed_when: false
+  when: not ansible_check_mode
