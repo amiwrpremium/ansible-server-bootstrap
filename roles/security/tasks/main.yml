@@ -93,22 +93,44 @@
 #    Ubuntu 24.04 stopping the socket also stops sshd, so for that window no new
 #    connection is accepted. Doing the switch in one remote command closes the
 #    gap; dev-sec's own tasks then find nothing left to do.
+#    Both units are stopped before the standalone start: a socket-activated sshd
+#    left running would still hold the listener it inherited from the socket.
+#    Existing sessions survive (ssh.service uses KillMode=process). If sshd will
+#    not start standalone, socket activation is restored before failing, so
+#    the server is never left without a listener.
 - name: Run sshd as a standalone service instead of socket-activated
   ansible.builtin.shell: |
-    set -eu
+    set -u
     if [ "$(systemctl is-enabled ssh.socket 2>/dev/null || true)" = masked ]; then
       echo unchanged
       exit 0
     fi
+    systemctl stop ssh.socket ssh.service || true
+    systemctl mask ssh.socket
     rm -f /etc/systemd/system/ssh.service.d/00-socket.conf \
           /etc/systemd/system/ssh.service.requires/ssh.socket \
           /etc/systemd/system/sockets.target.wants/ssh.socket
     systemctl daemon-reload
-    systemctl stop ssh.socket || true
-    systemctl mask ssh.socket
     systemctl enable ssh.service
-    systemctl restart ssh.service
-    echo changed
+    for attempt in 1 2 3; do
+      if systemctl start ssh.service && systemctl is-active --quiet ssh.service; then
+        echo changed
+        exit 0
+      fi
+      echo "attempt $attempt: ssh.service did not start" >&2
+      sleep 2
+    done
+    {
+      echo "ssh.service would not start standalone; restoring socket activation"
+      systemctl --no-pager --full status ssh.service
+      journalctl --no-pager -u ssh.service -n 40
+      ss -ltnp
+      /usr/sbin/sshd -t
+    } 1>&2
+    systemctl unmask ssh.socket
+    systemctl daemon-reload
+    systemctl start ssh.socket
+    exit 1
   args:
     executable: /bin/bash
   register: security_ssh_standalone

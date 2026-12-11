@@ -96,7 +96,8 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # ~20 min with KVM; the TCG fallback is several times slower.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -119,13 +120,24 @@ jobs:
           path: .ansible/collections
           key: collections-${{ hashFiles('requirements.yml') }}
 
-      - name: Enable KVM for the runner user
+      - name: Enable KVM for the runner user (falls back to TCG emulation)
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -w /dev/kvm || { echo "::error::KVM is not available on this runner"; exit 1; }
+          echo "CPU virtualization flags: $(grep -Ec '(vmx|svm)' /proc/cpuinfo || true) cores"
+          ls -l /dev/kvm || true
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo udevadm settle
+            [ -w /dev/kvm ] || sudo chmod 0666 /dev/kvm
+          fi
+          if [ -w /dev/kvm ]; then
+            echo "KVM available"
+          else
+            echo "::warning::KVM is not available on this runner; the VM runs under TCG emulation (much slower)"
+            echo "E2E_ALLOW_TCG=1" >> "$GITHUB_ENV"
+          fi
 
       - name: Install VM tooling (Ubuntu archive only)
         run: |
