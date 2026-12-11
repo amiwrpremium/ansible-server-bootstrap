@@ -139,9 +139,13 @@ jobs:
             echo "E2E_ALLOW_TCG=1" >> "$GITHUB_ENV"
           fi
 
+      # Everything comes from the Ubuntu archive. The runner image also carries
+      # third-party apt repositories (e.g. packages.microsoft.com) that fail
+      # from time to time; their errors must not fail this job, so `update` is
+      # tolerated and `install` (which needs only the archive) is the real check.
       - name: Install VM tooling (Ubuntu archive only)
         run: |
-          sudo apt-get update -q
+          sudo apt-get update -q || echo "::warning::apt-get update reported errors from a runner repository; installing from the Ubuntu archive anyway"
           sudo apt-get install -y -q --no-install-recommends \
             qemu-system-x86 qemu-utils cloud-image-utils sshpass gpgv ubuntu-cloudimage-keyring
 
