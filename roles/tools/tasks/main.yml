@@ -3,52 +3,42 @@
   ansible.builtin.apt:
     name: git
     state: present
-  register: tools_git_install
-  until: tools_git_install is succeeded
+  register: tools__git_install
+  until: tools__git_install is succeeded
   retries: 3
   delay: 5
 
-- name: Configure Git
-  ansible.builtin.copy:
-    dest: /root/.gitconfig
-    content: |
-      [init]
-          defaultBranch = master
-      [core]
-          editor = vim
-      [pull]
-          rebase = false
-    mode: '0644'
+# Earlier releases wrote /root/.gitconfig only (the admin user got nothing);
+# that file is left alone and no longer managed.
+- name: Apply system-wide git settings
+  community.general.git_config:
+    scope: system
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+  loop: "{{ tools_git_system_config | dict2items }}"
+  when: not (ansible_check_mode and tools__git_install is changed)
 
-- name: Download GitHub CLI GPG key
-  ansible.builtin.get_url:
-    url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
-    dest: /etc/apt/keyrings/githubcli-archive-keyring.gpg
-    mode: '0644'
-  register: tools_gh_key_download
-  until: tools_gh_key_download is succeeded
-  retries: 3
-  delay: 5
+- name: Install the GitHub CLI
+  when: tools_gh_enabled | bool
+  block:
+    - name: Add the GitHub CLI apt repository
+      ansible.builtin.include_role:
+        name: apt_source
+      vars:
+        apt_source_name: github-cli
+        apt_source_uris: [https://cli.github.com/packages]
+        apt_source_suites: [stable]
+        apt_source_components: [main]
+        apt_source_key_url: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+        apt_source_key_checksum: "{{ tools_gh_apt_key_checksum }}"
+        apt_source_key_filename: githubcli-archive-keyring.gpg
+        apt_source_legacy_files: [github-cli.list]
 
-- name: Add GitHub CLI repository
-  ansible.builtin.apt_repository:
-    repo: >-
-      deb [arch={{ ansible_facts['architecture'] | regex_replace('x86_64', 'amd64') }}
-      signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg]
-      https://cli.github.com/packages stable main
-    filename: github-cli
-    state: present
-  register: tools_gh_repo_add
-  until: tools_gh_repo_add is succeeded
-  retries: 3
-  delay: 5
-
-- name: Install GitHub CLI
-  ansible.builtin.apt:
-    name: gh
-    state: present
-    update_cache: true
-  register: tools_gh_install
-  until: tools_gh_install is succeeded
-  retries: 3
-  delay: 5
+    - name: Install gh
+      ansible.builtin.apt:
+        name: gh
+        state: present
+      register: tools__gh_install
+      until: tools__gh_install is succeeded
+      retries: 3
+      delay: 5

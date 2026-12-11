@@ -1,0 +1,29 @@
+---
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# sha256 of https://download.docker.com/linux/ubuntu/gpg, whose primary key is
+# 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88 (Docker's published
+# fingerprint). If Docker rotates the key, the download fails here instead of
+# silently trusting a new one: verify the new fingerprint, then update this.
+docker_apt_key_checksum: "sha256:1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+
+# Written to /etc/docker/daemon.json (validated with `dockerd --validate`).
+docker_daemon_options:
+  log-driver: json-file
+  log-opts:
+    max-size: 10m
+    max-file: "3"
+  storage-driver: overlay2
+  live-restore: true
+
+# Docker publishes container ports through its own iptables chains, ahead of
+# UFW, so `docker run -p 8080:80` is reachable from the internet even though
+# UFW denies incoming traffic. Set this to "127.0.0.1" to make a bare `-p` bind
+# to localhost only (publish publicly with an explicit `-p 0.0.0.0:80:80`).
+# Empty keeps Docker's default (all interfaces).
+docker_default_bind_ip: ""
