@@ -201,6 +201,19 @@
         fail_msg: "kernel.randomize_va_space is not 2"
       tags: [kernel]
 
+    # Must survive a reboot: Ubuntu's apport resets it to 2 at boot unless disabled.
+    - name: Read fs.suid_dumpable
+      ansible.builtin.slurp:
+        src: /proc/sys/fs/suid_dumpable
+      register: hc_suid_dumpable
+      tags: [kernel]
+
+    - name: Assert setuid programs cannot dump core (fs.suid_dumpable = 0)
+      ansible.builtin.assert:
+        that: (hc_suid_dumpable.content | b64decode | trim) == '0'
+        fail_msg: "fs.suid_dumpable is {{ hc_suid_dumpable.content | b64decode | trim }}, not 0 (is apport re-enabled?)"
+      tags: [kernel]
+
     - name: Read tcp_congestion_control
       ansible.builtin.slurp:
         src: /proc/sys/net/ipv4/tcp_congestion_control
