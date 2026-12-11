@@ -10,14 +10,28 @@
     line: "127.0.1.1 {{ hostname }}"
     state: present
 
+# Ubuntu reports UTC as "Etc/UTC" (UTC is an alias of it), so setting "UTC"
+# would show as a change on every run. Aliases are mapped to the canonical name.
 - name: Set timezone
   community.general.timezone:
-    name: "{{ timezone }}"
+    name: >-
+      {{ 'Etc/UTC' if timezone in ['UTC', 'Etc/UTC', 'Universal', 'Etc/Universal', 'Zulu', 'Etc/Zulu']
+         else timezone }}
 
 - name: Set locale
   community.general.locale_gen:
     name: "{{ system_locale }}"
     state: present
+
+# The locales package re-applies its debconf default to /etc/default/locale
+# whenever it is upgraded (cloud images ship C.UTF-8 there), which silently
+# reverted the locale after the next package upgrade. Set the default there too.
+- name: Make the default locale survive locales package upgrades
+  ansible.builtin.debconf:
+    name: locales
+    question: locales/default_environment_locale
+    value: "{{ system_locale }}"
+    vtype: select
 
 - name: Set default locale
   ansible.builtin.copy:
@@ -224,6 +238,9 @@
     line: 'DefaultLimitNOFILE={{ nofile_limit }}'
   notify: Reload systemd daemon
 
+# autoremove here: the package upgrade's autoremove runs earlier, so the
+# dependencies snapd leaves behind (e.g. squashfs-tools) would otherwise only
+# be removed by the next run.
 - name: Remove snapd
   ansible.builtin.apt:
     name:
@@ -231,6 +248,7 @@
       - lxd-agent-loader
     state: absent
     purge: true
+    autoremove: true
   ignore_errors: true
 
 - name: Remove snap directories
