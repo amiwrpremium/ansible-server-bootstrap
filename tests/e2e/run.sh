@@ -110,6 +110,13 @@ log "make bootstrap (root password on port 22)"
 make -C "$SRC" bootstrap BOOTSTRAP_PORT=2022 "ASK_PASS=--connection-password-file=$WORK/root.pw" \
   2>&1 | tee "$DIAG/bootstrap.log"
 
+# --- Idempotency: run again right away, before anything else touches the box --
+# (A reboot in between would mix in one-time boot effects, e.g. autoremove of the
+# previous kernel, that are not idempotency failures.) Diffs show what changed.
+log "second run as the admin user is idempotent"
+ANSIBLE_DIFF_ALWAYS=1 make -C "$SRC" run 2>&1 | tee "$DIAG/run2.log"
+assert_idempotent "$DIAG/run2.log"
+
 # --- Checks from the outside ---------------------------------------------------
 log "admin key login and passwordless sudo on 2222"
 admin_ssh 'sudo -n true' || die "admin key login or passwordless sudo failed on 2222"
@@ -151,10 +158,6 @@ admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw st
 
 log "make healthcheck"
 make -C "$SRC" healthcheck 2>&1 | tee "$DIAG/healthcheck.log"
-
-log "second run as the admin user is idempotent"
-make -C "$SRC" run 2>&1 | tee "$DIAG/run2.log"
-assert_idempotent "$DIAG/run2.log"
 
 # --- Negatives last: failed logins feed fail2ban ---------------------------------
 log "root login is refused even with an authorized key"
