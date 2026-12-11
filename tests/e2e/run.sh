@@ -164,8 +164,13 @@ log "make healthcheck"
 make -C "$SRC" healthcheck 2>&1 | tee "$DIAG/healthcheck.log"
 
 log "create-user.yml adds a working sudo user"
-(cd "$SRC" && uv run --locked ansible-playbook create-user.yml -e username=deploy \
-  -e "user_ssh_public_key=$(cat "$WORK/id_ed25519.pub")" -e user_shell=/bin/bash) 2>&1 | tee "$DIAG/create-user.log"
+# JSON extra vars: a key=value -e would split the public key at its spaces.
+"$REPO/.venv/bin/python" - "$WORK/id_ed25519.pub" "$WORK/create-user.json" <<'PY'
+import json, sys
+key = open(sys.argv[1]).read().strip()
+json.dump({"username": "deploy", "user_ssh_public_key": key, "user_shell": "/bin/bash"}, open(sys.argv[2], "w"))
+PY
+(cd "$SRC" && uv run --locked ansible-playbook create-user.yml -e "@$WORK/create-user.json") 2>&1 | tee "$DIAG/create-user.log"
 mapfile -t opts < <(fresh_opts)
 ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$WORK/id_ed25519" -p 2222 deploy@127.0.0.1 \
   'sudo -n true && LC_ALL=C sudo chage -l deploy | grep -Eq "^Password expires[[:space:]]*: never$"' \
