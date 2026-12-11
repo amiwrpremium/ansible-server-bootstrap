@@ -2,18 +2,30 @@
 # Create or adopt one sudo account with SSH keys and passwordless sudo. Entry
 # point for the admin user (tasks/main.yml) and for create-user.yml.
 
-- name: Validate the account name and keys
+- name: Validate the account name
+  ansible.builtin.assert:
+    that: admin_user_account_name is match(admin_user__name_pattern)
+    fail_msg: >-
+      '{{ admin_user_account_name }}' is not a valid user name: it must start with a lowercase
+      letter or underscore, then use only [a-z0-9_-], at most 32 characters.
+    quiet: true
+
+- name: Refuse names reserved for the system
+  ansible.builtin.assert:
+    that: admin_user_account_name not in admin_user__reserved_names
+    fail_msg: "Refusing to use '{{ admin_user_account_name }}': that name is reserved for the system."
+    quiet: true
+
+- name: Validate the SSH public keys
   ansible.builtin.assert:
     that:
-      - admin_user_account_name is match(admin_user__name_pattern)
-      - admin_user_account_name not in admin_user__reserved_names
       - admin_user_account_ssh_public_keys | length > 0
       - "'CHANGE_ME' not in admin_user_account_ssh_public_keys"
       - admin_user_account_ssh_public_keys | reject('match', admin_user__ssh_key_pattern) | list | length == 0
     fail_msg: >-
-      '{{ admin_user_account_name }}' must be a POSIX name (lowercase letter or underscore, then
-      [a-z0-9_-], max 32 chars) that is not reserved for the system, with at least one real SSH
-      public key ('ssh-ed25519 AAAA...', 'ssh-rsa AAAA...', 'ecdsa-sha2-... AAAA...' or a sk-* variant).
+      Need at least one real SSH public key ('ssh-ed25519 AAAA...', 'ssh-rsa AAAA...',
+      'ecdsa-sha2-... AAAA...' or a sk-* variant). Rejected:
+      {{ admin_user_account_ssh_public_keys | reject('match', admin_user__ssh_key_pattern) | map('truncate', 40) | list }}
     quiet: true
 
 - name: Look up an existing account of that name
