@@ -121,7 +121,8 @@ for want in 'port 2222' 'permitrootlogin no' 'passwordauthentication no' 'kbdint
 done
 
 log "port 22 is closed"
-[ -z "$(admin_ssh "ss -Htln 'sport = :22'")" ] || die "something still listens on port 22 in the guest"
+listeners=$(admin_ssh "ss -Htln 'sport = :22'") || die "could not list the guest's listening sockets"
+[ -z "$listeners" ] || die "something still listens on port 22 in the guest: $listeners"
 [ "$(ssh_banner 2022)" != "SSH-" ] || die "port 22 still answers with an SSH banner"
 
 log "the lockout guard is disarmed"
@@ -142,6 +143,7 @@ admin_ssh 'curl -fsS http://127.0.0.1:9100/metrics | grep -q "^node_exporter_bui
 
 log "reboot survival"
 admin_ssh 'sudo systemctl reboot' || true
+admin_ssh_close
 sleep 15
 wait_banner 2222 "$BOOT_TRIES" || die "SSH did not come back on 2222 after a reboot"
 admin_ssh 'sudo -n true && swapon --show --noheadings | grep -q . && sudo ufw status | grep -q "Status: active"' \
@@ -158,7 +160,7 @@ assert_idempotent "$DIAG/run2.log"
 log "create-user.yml adds a working sudo user"
 (cd "$SRC" && uv run --locked ansible-playbook create-user.yml -e username=deploy \
   -e "user_ssh_public_key=$(cat "$WORK/id_ed25519.pub")" -e user_shell=/bin/bash) 2>&1 | tee "$DIAG/create-user.log"
-mapfile -t opts < <(ssh_opts)
+mapfile -t opts < <(fresh_opts)
 ssh "${opts[@]}" -o IdentitiesOnly=yes -i "$WORK/id_ed25519" -p 2222 deploy@127.0.0.1 \
   'sudo -n true && LC_ALL=C sudo chage -l deploy | grep -Eq "^Password expires[[:space:]]*: never$"' \
   || die "the user from create-user.yml cannot log in, has no passwordless sudo, or will expire"
