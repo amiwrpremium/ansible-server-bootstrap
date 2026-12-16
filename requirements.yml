@@ -9,7 +9,7 @@ collections:
   - name: community.general
     version: "13.5.2"
   - name: devsec.hardening
-    version: "10.6.0"
+    version: "11.0.0"
 
   # Transitive dependencies, pinned too so nothing floats
   # (galaxy has no lock file; re-check these whenever a direct pin moves)
