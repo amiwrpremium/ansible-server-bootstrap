@@ -22,7 +22,8 @@ ASK_PASS       ?= --ask-pass
 BECOME         ?=
 
 PLAYBOOKS := playbook.yml create-user.yml healthcheck.yml rollback.yml
-SCRIPTS   := .githooks/commit-msg roles/ssh_access/files/ssh-access-guard tests/preflight.sh
+SCRIPTS   := .githooks/commit-msg roles/ssh_access/files/ssh-access-guard tests/preflight.sh \
+             tests/e2e/run.sh tests/e2e/lib.sh
 WORKFLOWS := .github/
 COLL_DIR  := .ansible/collections
 
@@ -31,7 +32,7 @@ $(warning ANSIBLE_TRANSPORT=paramiko is set (shell or Makefile.local). paramiko 
 endif
 
 .PHONY: setup setup-ci install venv hooks collections \
-	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check test-preflight \
+	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check test-preflight e2e \
 	bootstrap migrate forget-host run dry-run ping create-user base security docker tools monitoring \
 	changelog audit healthcheck rollback
 
@@ -86,7 +87,7 @@ syntax:
 	done
 
 shellcheck:
-	$(RUN) shellcheck $(SCRIPTS)
+	$(RUN) shellcheck -x $(SCRIPTS)
 
 # actionlint also shellchecks every `run:` block in the workflows.
 actionlint:
@@ -102,6 +103,11 @@ test-preflight: venv
 	tests/preflight.sh
 
 check: lint test-preflight
+
+# Boot a real Ubuntu 24.04 cloud image under KVM (Linux only) and run the actual
+# bootstrap against it; see tests/e2e/run.sh. CI runs this on every PR.
+e2e: setup-ci
+	tests/e2e/run.sh
 
 # ---------------------------------------------------------------------------
 # Server operations

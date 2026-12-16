@@ -43,6 +43,17 @@ make lint
 
 This runs `yamllint --strict`, `ansible-lint` (production profile), a syntax check of every playbook, `shellcheck`, `actionlint` and a `zizmor` audit of the workflows. It needs no server. Fix any errors before submitting.
 
+### End-to-end test
+
+CI runs `make e2e` on every pull request that touches more than docs: it boots fresh Ubuntu 24.04 (noble) and 26.04 (resolute) cloud images under KVM, one job each, and runs the real bootstrap against them (see `tests/e2e/run.sh` for exactly what is checked). If one fails, download that release's `e2e-diagnostics-<release>` artifact from the run: it has the VM console log, every Ansible log, and the guest's sshd/UFW/fail2ban/guard journal.
+
+To run it yourself you need Linux with `/dev/kvm` and `qemu-system-x86 qemu-utils cloud-image-utils sshpass gpgv ubuntu-cloudimage-keyring`:
+
+```bash
+make e2e                       # Ubuntu 24.04; E2E_KEEP=1 leaves the VM running for inspection
+E2E_RELEASE=resolute make e2e  # Ubuntu 26.04
+```
+
 ## Commit Messages
 
 This project uses [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). A git hook enforces this automatically after `make setup`.
