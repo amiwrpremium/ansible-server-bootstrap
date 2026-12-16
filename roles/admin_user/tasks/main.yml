@@ -1,0 +1,25 @@
+---
+# Create (or adopt) the non-root sudo user that people log in as after bootstrap.
+# Idempotent: works whether the provider already made the user (e.g. cloud "ubuntu")
+# or the box only has root. Runs first and always, before the security role locks
+# SSH down. Inputs are validated by meta/argument_specs.yml.
+
+- name: Create or adopt the admin user
+  ansible.builtin.import_tasks: account.yml
+  vars:
+    admin_user_account_name: "{{ admin_user }}"
+    admin_user_account_ssh_public_keys: "{{ ssh_public_keys }}"
+    admin_user_account_shell: "{{ admin_user_shell }}"
+    admin_user_account_keys_exclusive: "{{ ssh_authorized_keys_exclusive | default(true) }}"
+  tags: [admin_user]
+
+# Gate 1: hand the connection to the admin user now, on the current port, while
+# sshd is untouched and the bootstrap login still works. If the admin login
+# fails here, nothing has been hardened yet.
+- name: Switch the connection to the admin user and prove access
+  ansible.builtin.import_role:
+    name: ssh_access
+    tasks_from: connect
+  vars:
+    ssh_access_port: "{{ ansible_port | default(22) }}"
+  tags: [admin_user]

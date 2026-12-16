@@ -1,0 +1,133 @@
+---
+# Checks that run on the control machine before anything touches a server, then
+# choose the endpoint the run starts on. Imported by playbook.yml and rollback.yml.
+#
+# Nothing here opens a connection until the final "Check the starting endpoint"
+# block, so a misconfiguration fails in seconds with a clear message instead of
+# halfway through hardening SSH.
+
+- name: Preflight
+  hosts: all
+  gather_facts: false
+  become: false
+  tags: [always]
+
+  tasks:
+    # --- Configuration ------------------------------------------------------
+
+    - name: Detect deprecated ssh_public_key scalar
+      ansible.builtin.fail:
+        msg: |
+          `ssh_public_key` (scalar) has been replaced by `ssh_public_keys` (list).
+          Update group_vars/all.yml:
+            ssh_public_keys:
+              - "ssh-ed25519 AAAA... you@example.com"
+      when: ssh_public_key is defined
+
+    - name: Validate ssh_public_keys is configured
+      ansible.builtin.fail:
+        msg: "ssh_public_keys is not configured. Set at least one real key in group_vars/all.yml."
+      when: ssh_public_keys | default([]) | length == 0 or 'CHANGE_ME' in ssh_public_keys
+
+    - name: Validate each SSH public key format
+      ansible.builtin.fail:
+        msg: "Invalid SSH public key format: '{{ item[:40] }}...'. Expected: 'ssh-ed25519 AAAA...' or similar."
+      loop: "{{ ssh_public_keys }}"
+      when: not (item is match("^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\\.com) [A-Za-z0-9+/=]+"))
+
+    - name: Validate ansible_host is configured
+      ansible.builtin.fail:
+        msg: "ansible_host is not configured. Set the server IP in inventory/hosts.yml"
+      when: ansible_host | default(inventory_hostname) in ['CHANGE_ME', '']
+
+    - name: Validate admin_user is configured
+      ansible.builtin.fail:
+        msg: "admin_user must be set to a non-root username (the account you log in as after bootstrap). Got: '{{ admin_user | default('') }}'"
+      when: admin_user | default('') | length == 0 or admin_user == 'root'
+
+    - name: Require admin_user's group to be allowed to log in over SSH
+      ansible.builtin.fail:
+        msg: >-
+          ssh_allow_groups is {{ ssh_allow_groups }}, which does not include 'sudo'. The admin
+          user is a member of 'sudo' only, so sshd would refuse it once root login is disabled.
+      when:
+        - ssh_allow_groups | default([]) | length > 0
+        - "'sudo' not in ssh_allow_groups"
+
+    - name: Refuse root as the inventory login while root SSH is disabled
+      ansible.builtin.fail:
+        msg: >-
+          inventory/hosts.yml sets ansible_user: root, but root SSH login is disabled after
+          bootstrap. Set ansible_user: {{ admin_user }}. If this server still runs an older,
+          root-based release of this playbook, run `make migrate` once.
+      when:
+        - (hostvars[inventory_hostname]['ansible_user'] | default('')) == 'root'
+        - (security_permit_root_login | default('no')) == 'no'
+
+    # admin_user's authorized_keys is replaced by ssh_public_keys (exclusive), so a
+    # login key missing from that list would be revoked by this very run.
+    - name: Require the key this run logs in with to be in ssh_public_keys
+      vars:
+        preflight_key_file: >-
+          {{ hostvars[inventory_hostname]['ansible_ssh_private_key_file']
+             | default(hostvars[inventory_hostname]['ansible_private_key_file'] | default('')) }}
+        preflight_pub: >-
+          {{ lookup('ansible.builtin.file', (preflight_key_file | expanduser) ~ '.pub', errors='ignore') | default('', true)
+             if preflight_key_file | length > 0 else '' }}
+        preflight_pub_blob: "{{ (preflight_pub | split)[1] | default('') }}"
+      ansible.builtin.fail:
+        msg: >-
+          {{ preflight_key_file }}.pub is not in ssh_public_keys. This run makes ssh_public_keys the
+          only keys of {{ admin_user }}, so the key it logs in with would be revoked. Add it to
+          ssh_public_keys (or set ssh_authorized_keys_exclusive: false).
+      when:
+        - ssh_authorized_keys_exclusive | default(true) | bool
+        - preflight_pub_blob | length > 0
+        - preflight_pub_blob not in (ssh_public_keys | join('\n'))
+
+    # --- Connection variables ----------------------------------------------
+    # The play re-points its connection with set_fact when sshd moves. That only
+    # works if ansible_user/ansible_port are not pinned by extra vars (which
+    # outrank set_fact) or shadowed by the ansible_ssh_user/ansible_ssh_port
+    # aliases (which win inside the ssh plugin). Probe both here, before any
+    # task connects.
+
+    - name: Record the steady-state endpoint and probe that the connection is re-pointable
+      ansible.builtin.set_fact:
+        preflight_inventory_user: "{{ ansible_user | default(admin_user) }}"
+        preflight_inventory_port: "{{ ansible_port | default(22) | int }}"
+        ansible_user: __preflight__
+        ansible_port: 1
+
+    - name: Refuse connection variables pinned by -e or shadowed by legacy aliases
+      ansible.builtin.fail:
+        msg: >-
+          ansible_user/ansible_port were passed with -e, or the inventory uses ansible_ssh_user /
+          ansible_ssh_port. Either way the playbook could not follow sshd to its new port and user,
+          and would lose the server mid-run. Use `make bootstrap` (or -e bootstrap_user=... -e
+          bootstrap_port=...) and plain ansible_user/ansible_port in the inventory.
+      when: >-
+        ansible_user != '__preflight__'
+        or (ansible_port | int) != 1
+        or hostvars[inventory_hostname]['ansible_ssh_user'] is defined
+        or hostvars[inventory_hostname]['ansible_ssh_port'] is defined
+
+    - name: Start on the bootstrap endpoint (make bootstrap / migrate) or the inventory one
+      ansible.builtin.set_fact:
+        ansible_user: "{{ bootstrap_user | default(preflight_inventory_user, true) }}"
+        ansible_port: "{{ bootstrap_port | default(preflight_inventory_port, true) | int }}"
+
+    - name: Check the starting endpoint is reachable
+      block:
+        - name: Wait for an SSH login on the starting endpoint
+          ansible.builtin.wait_for_connection:
+            timeout: "{{ preflight_connect_timeout | default(30) }}"
+      rescue:
+        - name: Explain how to reach the server
+          ansible.builtin.fail:
+            msg: |
+              Cannot log in as {{ ansible_user }}@{{ ansible_host }}:{{ ansible_port }}.
+              - Already bootstrapped? Use `make run` (inventory: {{ preflight_inventory_user }}@port {{ preflight_inventory_port }}).
+              - Server still on an older root-based release of this playbook? Run `make migrate` once.
+              - "REMOTE HOST IDENTIFICATION HAS CHANGED" (server rebuilt on the same IP)? Run `make forget-host HOST={{ ansible_host }}`.
+              - Fresh server with a password? `make bootstrap` prompts for it; a provider-installed key needs `make bootstrap ASK_PASS=`.

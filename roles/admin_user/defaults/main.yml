@@ -1,0 +1,3 @@
+---
+# Login shell for the admin user.
+admin_user_shell: /bin/bash

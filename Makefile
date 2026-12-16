@@ -8,8 +8,22 @@
 UV  ?= uv
 RUN ?= $(UV) run --locked
 
+# First-run endpoint: the account and port your provider hands you (root on most
+# VPS; some clouds give a sudo user like `ubuntu`). They are passed as
+# bootstrap_user/bootstrap_port, never as -e ansible_user/-e ansible_port: extra
+# vars outrank set_fact and would stop the play from following sshd to its new
+# port and user mid-run.
+#   make bootstrap                                   root@22, password prompt
+#   make bootstrap ASK_PASS=                         root@22, your key already installed
+#   make bootstrap BOOTSTRAP_USER=ubuntu ASK_PASS= BECOME=--ask-become-pass
+BOOTSTRAP_USER ?= root
+BOOTSTRAP_PORT ?= 22
+ASK_PASS       ?= --ask-pass
+BECOME         ?=
+
 PLAYBOOKS := playbook.yml create-user.yml healthcheck.yml rollback.yml
-SCRIPTS   := .githooks/commit-msg
+SCRIPTS   := .githooks/commit-msg roles/ssh_access/files/ssh-access-guard tests/preflight.sh \
+             tests/e2e/run.sh tests/e2e/lib.sh
 WORKFLOWS := .github/
 COLL_DIR  := .ansible/collections
 
@@ -18,8 +32,8 @@ $(warning ANSIBLE_TRANSPORT=paramiko is set (shell or Makefile.local). paramiko 
 endif
 
 .PHONY: setup setup-ci install venv hooks collections \
-	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check \
-	bootstrap run dry-run ping create-user base security docker tools monitoring \
+	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check test-preflight e2e \
+	bootstrap migrate forget-host run dry-run ping create-user base security docker tools monitoring \
 	changelog release-prep audit healthcheck rollback
 
 # ---------------------------------------------------------------------------
@@ -73,7 +87,7 @@ syntax:
 	done
 
 shellcheck:
-	$(RUN) shellcheck $(SCRIPTS)
+	$(RUN) shellcheck -x $(SCRIPTS)
 
 # actionlint also shellchecks every `run:` block in the workflows.
 actionlint:
@@ -84,14 +98,35 @@ actionlint:
 zizmor:
 	$(RUN) zizmor --min-severity low $(WORKFLOWS)
 
-check: lint
+# Static checks of preflight.yml's refusals (no server needed).
+test-preflight: venv
+	tests/preflight.sh
+
+check: lint test-preflight
+
+# Boot a real Ubuntu 24.04 cloud image under KVM (Linux only) and run the actual
+# bootstrap against it; see tests/e2e/run.sh. CI runs this on every PR.
+e2e: setup-ci
+	tests/e2e/run.sh
 
 # ---------------------------------------------------------------------------
 # Server operations
 # ---------------------------------------------------------------------------
 
 bootstrap:
-	$(RUN) ansible-playbook playbook.yml --ask-pass -e ansible_port=22
+	$(RUN) ansible-playbook playbook.yml $(ASK_PASS) $(BECOME) -e bootstrap_user=$(BOOTSTRAP_USER) -e bootstrap_port=$(BOOTSTRAP_PORT)
+
+# One-time move of a server bootstrapped by a root-model release (root@ssh_port,
+# key auth) to the admin-user model. Uses the inventory port.
+migrate:
+	$(RUN) ansible-playbook playbook.yml $(BECOME) -e bootstrap_user=root
+
+# Forget a rebuilt server's old host keys (known_hosts), e.g. same IP, new box.
+forget-host:
+	@test -n "$(HOST)" || { echo "usage: make forget-host HOST=<ip-or-name> [PORTS='22 2222']"; exit 2; }
+	@for p in $(or $(PORTS),22 2222); do \
+	  if [ "$$p" = 22 ]; then ssh-keygen -R "$(HOST)"; else ssh-keygen -R "[$(HOST)]:$$p"; fi; \
+	done
 
 run:
 	$(RUN) ansible-playbook playbook.yml

@@ -4,6 +4,7 @@
 
 ## Which role(s) are affected?
 
+- [ ] admin_user
 - [ ] base
 - [ ] security
 - [ ] docker

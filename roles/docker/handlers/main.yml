@@ -1,5 +1,6 @@
 ---
-- name: Restart Docker
-  ansible.builtin.systemd:
+- name: Restart Docker (docker)
+  ansible.builtin.systemd_service:
     name: docker
     state: restarted
+  listen: docker_restart_docker

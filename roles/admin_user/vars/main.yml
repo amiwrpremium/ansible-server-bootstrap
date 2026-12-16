@@ -1,0 +1,37 @@
+---
+# Accounts that must never become (or be adopted as) a sudo login.
+admin_user__reserved_names:
+  - root
+  - daemon
+  - bin
+  - sys
+  - sync
+  - games
+  - man
+  - lp
+  - mail
+  - news
+  - uucp
+  - proxy
+  - www-data
+  - backup
+  - list
+  - irc
+  - gnats
+  - nobody
+  - systemd-network
+  - systemd-resolve
+  - systemd-timesync
+  - messagebus
+  - syslog
+  - apt
+  - uuidd
+  - tcpdump
+  - landscape
+  - pollinate
+  - sshd
+  - lxd
+  - node_exporter
+
+admin_user__name_pattern: '^[a-z_][a-z0-9_-]{0,31}$'
+admin_user__ssh_key_pattern: '^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/=]+'
