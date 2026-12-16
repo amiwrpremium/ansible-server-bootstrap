@@ -16,9 +16,15 @@ timezone: "UTC"
 system_locale: "en_US.UTF-8"
 nofile_limit: 65535
 
-# Swap
+# Swap (changing swap_size resizes the file on the next run)
 swap_size: "1G"
 swap_swappiness: "10"
+# base_swap_enabled: true        # false removes the swap file
+# base_swap_file: /swapfile
+
+# Packages
+# base_apt_upgrade: safe         # safe (never removes packages) | dist | none
+# base_remove_snapd: true
 
 # Security
 ssh_max_auth_tries: 3

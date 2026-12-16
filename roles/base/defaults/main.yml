@@ -1,0 +1,15 @@
+---
+# Package upgrades on every run:
+#   safe  upgrade installed packages, pulling in new dependencies (e.g. kernels)
+#         but never removing anything (apt-get upgrade --with-new-pkgs)
+#   dist  full dist-upgrade; may remove packages to resolve conflicts
+#   none  leave packages alone (unattended-upgrades still applies security fixes)
+base_apt_upgrade: safe
+
+# Swap file managed by this role. false removes it (swapoff, fstab entry, file).
+# The size comes from swap_size; changing it resizes the file on the next run.
+base_swap_enabled: true
+base_swap_file: /swapfile
+
+# Purge snapd and pin it out of apt so nothing pulls it back in.
+base_remove_snapd: true
