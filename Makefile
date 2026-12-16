@@ -10,6 +10,7 @@ RUN ?= $(UV) run --locked
 
 PLAYBOOKS := playbook.yml create-user.yml healthcheck.yml rollback.yml
 SCRIPTS   := .githooks/commit-msg
+WORKFLOWS := .github/
 COLL_DIR  := .ansible/collections
 
 ifeq ($(ANSIBLE_TRANSPORT),paramiko)
@@ -17,7 +18,7 @@ $(warning ANSIBLE_TRANSPORT=paramiko is set (shell or Makefile.local). paramiko 
 endif
 
 .PHONY: setup setup-ci install venv hooks collections \
-	lint yamllint ansible-lint syntax shellcheck check \
+	lint yamllint ansible-lint syntax shellcheck actionlint zizmor check \
 	bootstrap run dry-run ping create-user base security docker tools monitoring \
 	changelog audit healthcheck rollback
 
@@ -57,7 +58,7 @@ collections:
 # Quality gates (no server needed); CI runs `make lint`
 # ---------------------------------------------------------------------------
 
-lint: yamllint ansible-lint syntax shellcheck
+lint: yamllint ansible-lint syntax shellcheck actionlint zizmor
 
 yamllint:
 	$(RUN) yamllint --strict .
@@ -73,6 +74,15 @@ syntax:
 
 shellcheck:
 	$(RUN) shellcheck $(SCRIPTS)
+
+# actionlint also shellchecks every `run:` block in the workflows.
+actionlint:
+	$(RUN) actionlint
+
+# Security audit of the workflows. With GH_TOKEN set (CI passes a read-only
+# token) zizmor also runs its online audits against the pinned action SHAs.
+zizmor:
+	$(RUN) zizmor --min-severity low $(WORKFLOWS)
 
 check: lint
 

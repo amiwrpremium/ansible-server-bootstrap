@@ -1,6 +1,6 @@
 # ansible-server-bootstrap
 
-[![Lint](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/lint.yml)
+[![CI](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/ci.yml)
 [![Release](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml/badge.svg)](https://github.com/amiwrpremium/ansible-server-bootstrap/actions/workflows/release.yml)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/b06f39bab2b6443192dc03fde0ca53cc)](https://app.codacy.com/gh/amiwrpremium/ansible-server-bootstrap/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
 [![Latest Release](https://img.shields.io/github/v/release/amiwrpremium/ansible-server-bootstrap)](https://github.com/amiwrpremium/ansible-server-bootstrap/releases)
@@ -734,8 +734,10 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
 │   └── commit-msg              # Conventional commit validation hook
 ├── .github/
 │   ├── workflows/
-│   │   ├── lint.yml            # CI: runs ansible-lint on push/PR
+│   │   ├── ci.yml              # CI: `make lint` + the `required` aggregator check
+│   │   ├── pr-meta.yml         # CI: Conventional Commit PR title and commit subjects
 │   │   └── release.yml         # CI: create release on semver tags
+│   ├── dependabot.yml          # Weekly grouped updates: Actions + uv toolchain
 │   ├── ISSUE_TEMPLATE/
 │   │   ├── bug_report.yml      # Bug report template
 │   │   └── feature_request.yml # Feature request template
@@ -941,7 +943,12 @@ Don't just rerun `make run` — whatever broke the server is still in your `grou
 
 ## CI
 
-A GitHub Actions workflow (`.github/workflows/lint.yml`) runs `make lint` (yamllint, ansible-lint, syntax checks of all playbooks, shellcheck) on every push and pull request to `master`, using the same pinned venv and collections as your machine. To run it locally:
+Two GitHub Actions workflows gate every pull request to `master`:
+
+- **CI** (`.github/workflows/ci.yml`) runs `make lint` (yamllint, ansible-lint, syntax checks of all playbooks, shellcheck, actionlint, and a [zizmor](https://docs.zizmor.sh/) security audit of the workflows) with the same pinned venv and collections as your machine. Its `required` job aggregates every other job and is the single check branch protection needs.
+- **PR metadata** (`.github/workflows/pr-meta.yml`) checks that the PR title (which becomes the squash-commit subject) and every commit subject follow Conventional Commits.
+
+Every workflow starts from `permissions: {}`, grants each job only what it needs, never persists the checkout token, and pins actions to full commit SHAs. To run the same checks locally:
 
 ```bash
 make setup   # once

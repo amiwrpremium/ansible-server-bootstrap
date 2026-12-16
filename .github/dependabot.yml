@@ -1,12 +1,46 @@
 ---
 version: 2
 updates:
+  # GitHub Actions (SHA-pinned in the workflows). One grouped PR per week.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "saturday"
+    # Let a new release age a week before proposing it (time to spot a bad or
+    # compromised release upstream).
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
+      include: "scope"
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Python toolchain locked in uv.lock (ansible-core, linters, molecule, git-cliff).
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "saturday"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "python"
+    groups:
+      dev-tools:
+        patterns: ["*"]
+        exclude-patterns: ["ansible-core"]
+    ignore:
+      # ansible-core minor/major moves (2.21 -> 2.22) are deliberate PRs that
+      # also touch pyproject.toml; patch releases still come through here.
+      - dependency-name: "ansible-core"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
