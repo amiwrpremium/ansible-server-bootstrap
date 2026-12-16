@@ -59,6 +59,7 @@
     rule: allow
     port: "{{ item.port }}"
     proto: "{{ item.proto | default('tcp') }}"
+    from_ip: "{{ item.from | default('any') }}"
   loop: "{{ ufw_allow_ports | default([]) }}"
   when: not (ansible_check_mode and security_ufw_install is changed)
   tags: [firewall]
