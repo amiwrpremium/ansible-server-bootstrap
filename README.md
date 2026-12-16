@@ -130,6 +130,7 @@ It operates on a key-only access model — user accounts are password-locked, su
   - Full ASLR (randomize_va_space = 2)
   - Restricts dmesg and kernel pointer access
   - Protects hardlinks and symlinks
+- **apport disabled**: Ubuntu's crash reporter resets `fs.suid_dumpable` to 2 at every boot, which would undo the hardening after a reboot (CIS also recommends turning automatic error reporting off on servers)
 - **TCP BBR**: Enables Google's BBR congestion control algorithm with `fq` queueing discipline for better network throughput
 - **Shared memory hardening**: Mounts `/dev/shm` with `noexec,nosuid,nodev`
 - **Kernel module blacklist**: Disables unused filesystem modules (`cramfs`, `freevxfs`, `jffs2`, `hfs`, `hfsplus`, `udf`) and network protocols (`dccp`, `sctp`, `rds`, `tipc`)
