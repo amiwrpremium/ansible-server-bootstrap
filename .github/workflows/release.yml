@@ -17,21 +17,20 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install ansible-lint
-        run: pip install ansible-lint
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
 
-      - name: Install Ansible collections
-        run: ansible-galaxy collection install -r requirements.yml
+      # No caches in the release path: a poisoned cache must not reach a release.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
 
-      - name: Run ansible-lint
-        run: ansible-lint playbook.yml create-user.yml healthcheck.yml rollback.yml
+      - name: Install pinned toolchain and collections
+        run: make setup-ci
 
-      - name: Run syntax check
-        run: |
-          ansible-playbook playbook.yml --syntax-check
-          ansible-playbook create-user.yml --syntax-check
-          ansible-playbook healthcheck.yml --syntax-check
-          ansible-playbook rollback.yml --syntax-check
+      - name: Lint (same gate as CI)
+        run: make lint
 
       - name: Generate changelog
         id: changelog

@@ -1,6 +1,9 @@
 ---
 extends: default
 
+# Skip gitignored files (local group_vars/all.yml, inventory/hosts.yml, .venv, .ansible).
+ignore-from-file: .gitignore
+
 rules:
   line-length:
     max: 160
