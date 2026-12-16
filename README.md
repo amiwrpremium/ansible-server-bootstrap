@@ -281,7 +281,7 @@ Variants:
 
 ```bash
 make bootstrap ASK_PASS=                                   # provider installed your key for root
-make bootstrap BOOTSTRAP_USER=ubuntu ASK_PASS= BECOME=--ask-become-pass   # cloud image: sudo user, key login
+make bootstrap BOOTSTRAP_USER=ubuntu BECOME=--ask-become-pass ASK_PASS=   # cloud image: sudo user, key login
 make bootstrap BOOTSTRAP_PORT=2200                         # provider's sshd is not on 22
 ```
 

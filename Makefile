@@ -15,7 +15,7 @@ RUN ?= $(UV) run --locked
 # port and user mid-run.
 #   make bootstrap                                   root@22, password prompt
 #   make bootstrap ASK_PASS=                         root@22, your key already installed
-#   make bootstrap BOOTSTRAP_USER=ubuntu ASK_PASS= BECOME=--ask-become-pass
+#   make bootstrap BOOTSTRAP_USER=ubuntu BECOME=--ask-become-pass ASK_PASS=
 BOOTSTRAP_USER ?= root
 BOOTSTRAP_PORT ?= 22
 ASK_PASS       ?= --ask-pass
