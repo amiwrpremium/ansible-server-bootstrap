@@ -42,8 +42,8 @@ jobs:
       - name: Install pinned toolchain and collections
         run: make setup-ci
 
-      - name: Lint (same gate as CI)
-        run: make lint
+      - name: Lint and static tests (same gate as CI)
+        run: make check
 
       - name: Check the tag is on master and has a CHANGELOG section
         if: github.event_name == 'push'
