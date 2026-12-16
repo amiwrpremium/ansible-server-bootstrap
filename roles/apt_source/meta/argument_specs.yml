@@ -1,0 +1,44 @@
+---
+argument_specs:
+  main:
+    short_description: Add a third-party apt repository as a deb822 source with a pinned signing key
+    description:
+      - Downloads the repository's signing key, verified against a pinned checksum, into /etc/apt/keyrings.
+      - Writes /etc/apt/sources.list.d/<name>.sources restricted to that key and the host's Debian architecture.
+      - Removes the one-line .list files earlier releases wrote, and refreshes the apt cache when anything changed.
+    options:
+      apt_source_name:
+        type: str
+        required: true
+        description: Source name; the file is /etc/apt/sources.list.d/<name>.sources.
+      apt_source_uris:
+        type: list
+        elements: str
+        required: true
+        description: Repository base URIs.
+      apt_source_suites:
+        type: list
+        elements: str
+        description: Suites; defaults to the host's release codename (e.g. noble).
+      apt_source_components:
+        type: list
+        elements: str
+        required: true
+        description: Components, e.g. [stable] or [main].
+      apt_source_key_url:
+        type: str
+        required: true
+        description: URL of the signing key (ASCII-armored or binary).
+      apt_source_key_checksum:
+        type: str
+        required: true
+        description: Pinned checksum of the key file, e.g. sha256:0123...; a mismatch fails the run.
+      apt_source_key_filename:
+        type: str
+        required: true
+        description: File name under /etc/apt/keyrings.
+      apt_source_legacy_files:
+        type: list
+        elements: str
+        default: []
+        description: Old one-line source files under /etc/apt/sources.list.d to remove.
