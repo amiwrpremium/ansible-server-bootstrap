@@ -809,7 +809,7 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
     │   └── files/ssh-access-guard  # On-host auto-revert (transient systemd timer)
     ├── base/
     │   ├── tasks/main.yml      # System setup, packages, swap, locale, history
-    │   └── handlers/main.yml   # Restart journald, reload systemd
+    │   └── handlers/main.yml   # Restart journald, re-exec systemd (listen topics)
     ├── security/
     │   ├── tasks/main.yml      # Guarded SSH/UFW cutover, fail2ban, dev-sec OS hardening, BBR, upgrades
     │   ├── handlers/main.yml   # Restart fail2ban, restart rsyslog
@@ -825,7 +825,7 @@ UFW rules added via `ufw_allow_ports` stay in place if you remove them from the 
     │   └── tasks/main.yml      # Git and GitHub CLI installation
     └── monitoring/
         ├── tasks/main.yml      # node_exporter installation
-        └── handlers/main.yml   # Reload systemd, restart node_exporter
+        └── handlers/main.yml   # Restart node_exporter (with daemon-reload)
 ```
 
 ## Troubleshooting

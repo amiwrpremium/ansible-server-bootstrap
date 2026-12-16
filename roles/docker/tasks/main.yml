@@ -77,4 +77,4 @@
       }
     mode: '0644'
     backup: true
-  notify: Restart Docker
+  notify: docker_restart_docker
