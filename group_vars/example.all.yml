@@ -3,7 +3,12 @@
 ssh_port: 2222
 ssh_public_keys:
   - "CHANGE_ME"
-# ssh_authorized_keys_exclusive: true  # default; set false to keep ad-hoc keys in root's authorized_keys
+# ssh_authorized_keys_exclusive: true  # default; set false to keep ad-hoc keys in the admin user's authorized_keys
+
+# Admin user — the non-root sudo account you log in as after bootstrap.
+# Created (or adopted) at bootstrap; root SSH is then disabled entirely.
+admin_user: ubuntu
+admin_user_shell: /bin/bash
 
 # System
 hostname: "server"
@@ -17,12 +22,16 @@ swap_swappiness: "10"
 
 # Security
 ssh_max_auth_tries: 3
+# Must include `sudo` (the admin user's group); preflight refuses it otherwise.
 ssh_allow_groups:
   - sudo
   - root
+# Seconds the on-host lockout guard waits for a run to prove SSH access on the new
+# endpoint before it restores the previous sshd_config and reopens the old port.
+# ssh_access_guard_timeout: 600
 
 # OS/SSH hardening is delegated to the devsec.hardening collection. Uncomment to override:
-# ssh_permit_root_login: "prohibit-password"  # default; DON'T set "no" while connecting as root
+# security_permit_root_login: "no"  # default "no" (root SSH disabled); or "prohibit-password" / "yes"
 # os_auditd_enabled: true                      # dev-sec installs & configures auditd
 # os_pam_enabled: true                         # dev-sec configures PAM pwquality
 

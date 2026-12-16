@@ -1,38 +1,133 @@
 ---
-- name: Rollback critical config files from backup
+- name: Preflight
+  ansible.builtin.import_playbook: preflight.yml
+
+# SSH is rolled back to the sshd_config a previous run replaced (kept by the
+# lockout guard as /var/lib/ansible-server-bootstrap/sshd_config.prev), inside a
+# new guard: the firewall admits the restored port first, and if the admin user
+# cannot log in through it, the server reverts on its own.
+#
+# Older /etc/ssh/sshd_config.*~ files are deliberately ignored: they predate the
+# dev-sec hardening (which writes no backups), and restoring one can move sshd to
+# a port the firewall blocks.
+- name: Roll back SSH to the configuration before the last change
   hosts: all
   become: true
   gather_facts: false
+  tags: [ssh]
+
+  vars:
+    rb_prev_config: /var/lib/ansible-server-bootstrap/sshd_config.prev
 
   tasks:
-    # SSH — /etc/ssh/sshd_config
+    - name: Look for the SSH rollback point
+      ansible.builtin.stat:
+        path: "{{ rb_prev_config }}"
+      register: rb_prev
 
-    - name: Find sshd_config backups
-      ansible.builtin.find:
-        paths: /etc/ssh
-        patterns: 'sshd_config.*~'
-      register: rb_sshd_backups
-      tags: [ssh]
+    - name: Explain why there is nothing to roll back
+      ansible.builtin.debug:
+        msg: >-
+          No SSH rollback point ({{ rb_prev_config }}). One is kept whenever a run changes
+          sshd_config. Nothing to do for SSH on this host.
+      when: not rb_prev.stat.exists
 
-    - name: Restore latest sshd_config backup
+    - name: Stop SSH rollback for this host
+      ansible.builtin.meta: end_host
+      when: not rb_prev.stat.exists
+
+    - name: Read the rollback point's effective settings
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/sshd
+          - -T
+          - -f
+          - "{{ rb_prev_config }}"
+          - -C
+          - "user={{ admin_user }},host=rollback,addr=127.0.0.1,lport=22"
+      register: rb_prev_settings
+      changed_when: false
+      check_mode: false
+
+    - name: Work out the port the rollback point listens on
+      ansible.builtin.set_fact:
+        rb_port: "{{ rb_prev_settings.stdout | regex_search('(?m)^port (\\d+)$', '\\1') | first | int }}"
+
+    - name: Refuse a rollback point the admin user could not log in with
+      ansible.builtin.assert:
+        that:
+          - rb_prev_settings.stdout is search('(?m)^pubkeyauthentication yes$')
+          - >-
+            not (rb_prev_settings.stdout is search('(?m)^allowgroups '))
+            or rb_prev_settings.stdout is search('(?m)^allowgroups (\\S+ )*sudo( |$)')
+        fail_msg: >-
+          {{ rb_prev_config }} disables public-key logins or does not allow the 'sudo' group,
+          so {{ admin_user }} could not log in after the rollback. Not restoring it.
+
+    - name: Admit the rollback port in the firewall first
+      community.general.ufw:
+        rule: limit
+        port: "{{ rb_port }}"
+        proto: tcp
+
+    - name: Admit trusted sources on the rollback port
+      community.general.ufw:
+        rule: allow
+        port: "{{ rb_port }}"
+        proto: tcp
+        from_ip: "{{ item }}"
+      loop: "{{ ufw_ssh_allow_from | default([]) }}"
+
+    - name: Arm the SSH lockout guard
+      ansible.builtin.import_role:
+        name: ssh_access
+        tasks_from: guard_arm
+
+    - name: Restore the rollback point
       ansible.builtin.copy:
-        src: "{{ (rb_sshd_backups.files | sort(attribute='mtime') | last).path }}"
+        src: "{{ rb_prev_config }}"
         dest: /etc/ssh/sshd_config
         remote_src: true
         owner: root
         group: root
         mode: '0600'
         validate: '/usr/sbin/sshd -t -f %s'
-      when: rb_sshd_backups.files | length > 0
-      notify: Restart SSH
-      tags: [ssh]
+      notify: Restart sshd with the restored configuration
 
-    - name: Report when no sshd_config backup is present
+    - name: Apply the restored configuration now
+      ansible.builtin.meta: flush_handlers
+
+    - name: Reconnect on the restored port and prove access
+      ansible.builtin.import_role:
+        name: ssh_access
+        tasks_from: connect
+      vars:
+        ssh_access_port: "{{ rb_port }}"
+
+    - name: Disarm the SSH lockout guard
+      ansible.builtin.import_role:
+        name: ssh_access
+        tasks_from: guard_disarm
+
+    - name: Remind to update the inventory
       ansible.builtin.debug:
-        msg: "No backup found for /etc/ssh/sshd_config, skipping."
-      when: rb_sshd_backups.files | length == 0
-      tags: [ssh]
+        msg: >-
+          SSH now listens on port {{ rb_port }}. Set ansible_port: {{ rb_port }} in
+          inventory/hosts.yml. The next `make run` re-applies group_vars (ssh_port) again.
+      when: (rb_port | int) != (preflight_inventory_port | int)
 
+  handlers:
+    - name: Restart sshd with the restored configuration
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: restarted
+
+- name: Roll back other critical config files from backup
+  hosts: all
+  become: true
+  gather_facts: false
+
+  tasks:
     # fail2ban — /etc/fail2ban/jail.local
 
     - name: Find jail.local backups
@@ -114,11 +209,6 @@
       tags: [base]
 
   handlers:
-    - name: Restart SSH
-      ansible.builtin.systemd:
-        name: ssh
-        state: restarted
-
     - name: Restart fail2ban
       ansible.builtin.systemd:
         name: fail2ban

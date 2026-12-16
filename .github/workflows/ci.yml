@@ -45,8 +45,8 @@ jobs:
       - name: Install pinned toolchain and collections
         run: make setup-ci
 
-      - name: Lint (yamllint, ansible-lint, syntax, shellcheck, actionlint, zizmor)
-        run: make lint
+      - name: Lint and static tests (yamllint, ansible-lint, syntax, shellcheck, actionlint, zizmor, preflight matrix)
+        run: make check
         env:
           # Read-only token so zizmor can run its online audits (impostor commits,
           # known-vulnerable actions) against the pinned action SHAs.
